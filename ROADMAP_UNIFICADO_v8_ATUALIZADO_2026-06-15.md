@@ -379,6 +379,7 @@ A direção estratégica híbrida foi aprovada, sem autorizar migração de mód
 
 **DoD P0 transversal**
 - Fonte única estável e auditável durante todo o ciclo de execução.
+- Qualquer intervenção com baseline funcional do escopo afetado, preservação do patrimônio existente e evolução demonstrável, conforme `IA_EIAH.md` §8.1; mudanças intencionais de comportamento dependem de autorização humana específica.
 - Integração e deployment com reconciliação, preflight, autorização humana específica e evidências verificáveis no escopo afetado, conforme TWDG; sem declaração de conformidade global baseada apenas na publicação desta norma.
 - Divulgação com classificação, direitos e licenciamento considerados, autorização humana específica para a versão e o destino e conferência proporcional, conforme IPIG; sem presumir conformidade global ou controle automatizado implementado.
 

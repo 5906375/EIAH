@@ -199,6 +199,14 @@ Este protocolo executa a obrigação do roadmap canônico, §9.6, para Claude Co
 
 10. **Aplicação contínua.** Aplicar o protocolo antes da próxima intervenção em cada frente, sem auditoria geral automática. Worktrees com instruções anteriores devem consultar a versão canônica atualizada; sua incorporação local exige autorização e preservação do delta existente. Não presumir propagação entre worktrees nem copiar regras para arquivos de cada executor. A TWDG preserva freezes, holds, No-Go Ledgers e demais bloqueios específicos; integração, publicação e autorização operacional permanecem decisões distintas.
 
+11. **Preservação da evolução funcional.** Antes de qualquer intervenção, alteração de conteúdo, correção, refatoração, integração ou desenvolvimento, estabelecer a baseline funcional pertinente ao escopo, consultando código, contratos, jornadas, regras de negócio, decisões e evidências do que já foi desenvolvido, validado, integrado e está funcionando. Comparar o patrimônio local, histórico e vigente na `main` quanto a conteúdo e comportamento, sem presumir equivalência por ancestralidade ou data. Reutilizar os registros existentes, sem novos inventários ou auditorias gerais.
+
+    Identificar as funcionalidades efetivamente afetadas, priorizar o reaproveitamento dos componentes, serviços, contratos e mecanismos existentes e apresentar o delta necessário e seus impactos funcionais, técnicos e arquiteturais antes da execução. Preservar funcionalidades, jornadas, regras de negócio, contratos públicos, persistência, autoridade de domínio, governança e decisões humanas. Não substituir uma funcionalidade mais completa por solução simplificada para resolver conflitos, facilitar integração ou obter aprovação de testes; não remover capacidades pela ausência de cobertura.
+
+    Aplicar a validação proporcional do item 7 para demonstrar a preservação da baseline afetada e a validade do incremento, explicitando lacunas. Semelhança de arquivos ou aprovação de uma suíte, isoladamente, não comprovam equivalência nem preservação funcional integral. Risco material de regressão, perda de patrimônio, conflito arquitetural ou substituição indevida exige interromper a intervenção afetada e aplicar o item 8.
+
+    Mudanças intencionais de comportamento, remoções, substituições arquiteturais e descontinuações exigem autorização humana específica, sem repetir pedido para o escopo já expressamente autorizado. Toda intervenção deve preservar o patrimônio funcional existente e produzir evolução demonstrável, salvo mudança de comportamento expressamente autorizada.
+
 A formalização documental não comprova conformidade das worktrees nem implementação de gate automatizado. Evolução de CI/CD exige autorização própria e deve estender mecanismos existentes após demonstrar a lacuna, sem substituir a decisão humana exigível.
 
 ## 8.2. Governança da propriedade intelectual e da informação — IPIG
