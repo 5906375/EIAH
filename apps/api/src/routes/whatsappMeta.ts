@@ -17,7 +17,8 @@ export function createMetaWhatsappRouter(dependencies: {
     res.setHeader("Cache-Control", "no-store");
     const unavailable = (status: number) => res.status(status).json({ ok: false });
     try {
-      const decision = resolveMetaOperationalConfig(dependencies.environment());
+      const environment = dependencies.environment();
+      const decision = resolveMetaOperationalConfig(environment);
       if (decision.state === "disabled") { unavailable(404); return; }
       if (decision.state !== "configured") { unavailable(503); return; }
       if (req.path !== "/") { unavailable(404); return; }
@@ -30,6 +31,7 @@ export function createMetaWhatsappRouter(dependencies: {
         return;
       }
       if (req.method !== "POST") { res.setHeader("Allow", "GET, POST"); unavailable(405); return; }
+      if (environment.META_WHATSAPP_POST_ENABLED !== "true") { unavailable(403); return; }
       if (!req.is("application/json") || (req.headers["content-encoding"] && req.headers["content-encoding"] !== "identity")) {
         unavailable(415); return;
       }
