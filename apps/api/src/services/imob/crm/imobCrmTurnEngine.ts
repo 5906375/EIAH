@@ -1,3 +1,5 @@
+import { buildPropertyCreateForm } from "../imobTurnResolver";
+import { resolveImobPropertyGuidedCapture, type PropertyGuidedDeps } from "../intake/imobPropertyGuidedCapture";
 import { interpretTransversalTurn } from "../imobTransversalTurn";
 import { interpretImobPropertyCapture, type ImobPropertyCaptureDeps } from "../intake/imobPropertyCaptureIntake";
 import { imobPropertyCaptureRequestSchema } from "@eiah/contracts";
@@ -1502,6 +1504,8 @@ function applyImobCrmCopyStateToResolution(data: Record<string, unknown>): Recor
   // Consulta de lista somente leitura (ex.: imóveis arquivados): o estado de cadastro carregado na conversa é só contexto, nunca
   // um desfecho. Sem isso a lista seria apresentada como "cadastro processado com sucesso" (variante success_*) e perderia o card.
   const isReadOnlyList = asString(data.mode) === "consult" && (asString(data.action) ?? "").endsWith(".list");
+  const isBatchSummary = asString(data.mode) === "consult"
+    && asString(data.action) === "crm.batch.intake";
   const originalPresentation = asObject(data.presentation) ?? {};
   const presentation = isMarketScanSelection
     ? stripMarketScanSelectionLegacyPresentation(originalPresentation)
@@ -1513,8 +1517,8 @@ function applyImobCrmCopyStateToResolution(data: Record<string, unknown>): Recor
   const inferredCopyState = inferImobCrmCopyStateFromResolution(normalizedData);
   const copyState = isMarketScanSelection ? null : inferredCopyState;
   const proof = isMarketScanSelection ? null : resolveImobProofSurfaceFromResolution(normalizedData);
-  const blocks = isMarketScanSelection || isReadOnlyList ? [] : buildImobPresentationBlocks(normalizedData, copyState);
-  const outcome = isReadOnlyList ? null : inferOperationalOutcomeFromResolution(normalizedData, copyState);
+  const blocks = isMarketScanSelection || isReadOnlyList || isBatchSummary ? [] : buildImobPresentationBlocks(normalizedData, copyState);
+  const outcome = isReadOnlyList || isBatchSummary ? null : inferOperationalOutcomeFromResolution(normalizedData, copyState);
   const hasForm = Boolean(asObject(presentation.form));
   const snapshotVariant = inferCanonicalSnapshotVariant({
     mode: asString(normalizedData.mode) ?? "",
@@ -1795,11 +1799,13 @@ export async function resolveImobPropertyUnitIntakeTurn(message: string, previou
 }
 
 /** Pending form intake returns before case resolution, operational dispatch or persistence. */
-export async function resolveImobPropertyCaptureTurn(input: unknown, deps: ImobPropertyCaptureDeps) {
+export async function resolveImobPropertyCaptureTurn(input: unknown, deps: ImobPropertyCaptureDeps & { prisma?: PropertyGuidedDeps["prisma"] }) {
   const request = imobPropertyCaptureRequestSchema.parse(input);
-  const propertyCapture = await interpretImobPropertyCapture(request, deps);
+  const propertyCapture = request.guided
+    ? await resolveImobPropertyGuidedCapture(request, { ...deps, prisma: deps.prisma!, scope: deps.scope! })
+    : await interpretImobPropertyCapture(request, deps);
   return { mode: "consult" as const, action: "property.draft.intake", threadLabel: "Captação", propertyCapture,
-    conversationState: createEmptyImobCrmThreadState(), presentation: { text: propertyCapture.content } };
+    conversationState: createEmptyImobCrmThreadState(), presentation: { text: propertyCapture.content, ...(propertyCapture.guided ? { form: buildPropertyCreateForm() } : {}) } };
 }
 
 export async function resolveImobCrmTurnEngine(params: ImobCrmTurnEngineParams) {

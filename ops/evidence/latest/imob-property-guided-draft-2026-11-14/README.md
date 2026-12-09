@@ -100,3 +100,114 @@ O diff bruto tinha 27 linhas vazias de contexto com marcador de espaço. Para pr
 Nenhuma cópia substitui o original local. A ordem, conteúdo relevante, contagens, falhas históricas e status foram preservados; não houve rerun. `results.json` registra SHA-256 original/publicado e transformações por arquivo. Os outros dez logs entram sem alteração. Busca por chaves privadas, formatos de tokens, bearer, atribuições longas de segredo, URI de banco com credencial e e-mails não encontrou credencial real no escopo revisado; uma ocorrência é a fixture preexistente `synthetic-test-only`. Isso não equivale a auditoria exaustiva de segredos.
 
 O inventário de hashes foi atualizado explicitamente para cobrir os 28 arquivos entregues além do próprio inventário (inclui plano, cópias sanitizadas e diff comprimido; exclui originais locais e instruções fora da entrega). Antes desse empacotamento, os 29 hashes anteriores coincidiam. Nenhum código, teste, CI, build ou resultado executado foi alterado nesta preparação.
+
+## Asset Destination — consolidação focal — 2026-12-09
+
+Representação documental limitada, preparada localmente para avaliação IPIG posterior. O novo adendo permanece INTERNAL nesta etapa; não autoriza divulgação, integração, deployment ou ativação operacional. As seções anteriores e seus resultados históricos permanecem integralmente preservados.
+
+### Escopo e identidade
+
+- Base local: `c9cbdcf960456388a7d1dfe7f700d22906f8c126`; árvore `0838669d9e1f5bbd1c4d0ac016bbed0c42b1d60d`.
+- Candidata funcional: 34 caminhos, sendo 29 modificados e cinco novos; corresponde à seleção de 33 caminhos e à adaptação adicional da suíte HTTP. Os dois documentos desta consolidação são incrementos documentais separados desse total.
+- Preservados a candidata original de 42 conteúdos, os sete derivados Prisma rastreados, os contratos, as assertions, os índices Git e o histórico. Vínculos ambientais, cliente Prisma temporário, preloads, credenciais e logs INTERNAL não integram o incremento publicável proposto.
+- A referência `origin/main` consultada localmente coincide com a base. A atualidade da main remota e do ruleset não foi consultada nesta consolidação.
+
+Os 34 caminhos funcionais e de teste são:
+
+- `apps/api/src/orchestrator/llmExecutor.ts`
+- `apps/api/src/routes/imob.ts`
+- `apps/api/src/routes/imobCrmRouter.ts`
+- `apps/api/src/services/imob/crm/imobCrmTurnEngine.ts`
+- `apps/api/src/services/imob/imobAgentContract.ts`
+- `apps/api/src/services/imob/imobChatConversationManagement.ts`
+- `apps/api/src/services/imob/intake/imobPropertyGuidedCapture.ts`
+- `apps/api/src/tests/fixtures/imob/guided-property-capture.fixture.ts`
+- `apps/api/src/tests/imob-claim-only-writes.integration.test.ts`
+- `apps/api/src/tests/imob-explicit-case-binding.test.ts`
+- `apps/api/src/tests/imob-property-capture-intake.test.ts`
+- `apps/api/src/tests/imob-property-guided-admission.integration.test.ts`
+- `apps/api/src/tests/imob.chat.resolve-turn.contract.test.ts`
+- `apps/api/src/tests/llm-provider-failure.test.ts`
+- `apps/api/src/tests/support/httpContractCleanup.ts`
+- `apps/api/src/tests/support/imobClaimFixture.ts`
+- `apps/web/src/components/agents/chatLauncherEngine.ts`
+- `apps/web/src/features/imob/persistence/imobPersistence.test.ts`
+- `apps/web/src/features/imob/structured/ImobFrontDoorPart.tsx`
+- `apps/web/src/features/imob/structured/createImobStructuredForms.test.ts`
+- `apps/web/src/features/imob/structured/createImobStructuredForms.ts`
+- `apps/web/src/features/imob/structured/types.ts`
+- `apps/web/src/features/imob/structured/useImobFormState.ts`
+- `apps/web/src/features/imob/structured/useImobFrontDoorForms.ts`
+- `apps/web/src/pages/app/imob/propertyCreateForm.test.ts`
+- `apps/web/src/pages/app/imob/propertyCreateForm.ts`
+- `packages/contracts/src/imobPropertyCapture.ts`
+- `packages/core/src/llm/completionEngine.ts`
+- `packages/core/src/llm/types.ts`
+- `packages/providers/src/AnthropicProvider.ts`
+- `packages/providers/src/DeepSeekProvider.ts`
+- `packages/providers/src/GeminiProvider.ts`
+- `packages/providers/src/OpenAIProvider.ts`
+- `packages/providers/tests/openai-provider-failure.test.ts`
+
+### Evidências reutilizadas e critérios de aceite
+
+Os resultados abaixo foram aceitos no recorte focal e são reutilizados sem nova execução nesta consolidação. Não se somam reexecuções corretivas, variantes sobrepostas, exclusões por seletor ou falhas históricas como novas aprovações.
+
+| Grupo do plano focal | Resultados aprovados | Comportamento evidenciado |
+| --- | ---: | --- |
+| Coleta e admissão em memória | 2 | Abertura, campos, revisão, consumo único e transporte fora da transação de admissão |
+| Sessão e admissão em PostgreSQL | 20 | Persistência, concorrência entre sessões do banco, rollback, recuperação, isolamento e salvamento/conclusão pelo CRM |
+| Executor, Core e providers | 6 | Tentativa única guiada, retries legados preservados, falhas/timeout e redirecionamentos bloqueados |
+| Front Door e formulários | 38 | Progressão, revisão, edições, isolamento, recuperação, respostas tardias, SSR, cadastro legado, destinação, lote e paridade |
+| Continuidade CRM | 8 | Continuidade pelo domínio responsável |
+| Rotas de intake | 12 | Guardas e preservação dos contratos de entrada |
+| Binding explícito | 23 | Binding e preservação de case/thread e isolamento |
+| Membership e revogação | 8 | Permissões legítimas, revogação, escopo e ausência de bootstrap indevido |
+| ClaimOnly HTTP | 1 | Controle positivo, consultas sem escrita indevida e sem novos eventos de memória no recorte medido |
+| Resolve-turn HTTP | 7 | Consultas, especialistas, MarketScan, criação governada e resumo agregado do lote |
+| Total do plano focal | 125 | 125/125 resultados aprovados no recorte aceito |
+
+Validação adicional, fora dos 125: um caso aprovado de sucesso individual do IMOB_CRM, preservando `success_updated`, o marcador autoritativo, os blocos como array e a retirada intencional de card/form/quick replies legados. O conjunto contém 126 aprovações aceitas, sem alegação de cobertura integral da plataforma.
+
+As 38 migrations existentes foram aplicadas no PostgreSQL descartável recuperado: exit 0, checksums correspondentes, zero incompletas ou revertidas e nenhuma tabela declarada ausente. O banco shadow foi conferido vazio. Nenhuma migration ou alteração de schema foi acrescentada pelo incremento.
+
+Os dois últimos contratos HTTP passaram nominalmente, com exit 0 e encerramento natural: MarketScan em 4,958 s e lote em 4,629 s. A validação adicional de sucesso individual passou em 1,908 s. As capturas integrais e as verificações de integridade permanecem no acervo INTERNAL existente; este adendo não publica seus caminhos administrativos nem os registros brutos.
+
+### Diagnóstico e correções validadas
+
+1. Compatibilidade legada: a interceptação textual incondicional foi removida; a abertura guiada pelo menu distingue-se da continuidade proprietário → imóvel com prefill vigente, reutilizando os mecanismos existentes. Preservados ownerId, autorização, binding, case/thread, F-08, `caseContext.blockers` e a paridade histórica de três chamadas sem intake e uma `property_units`.
+2. Comparação de contexto: a nova assertion compara integralmente o estado transportável por JSON, preservando valores definidos e `null`; não exige a retenção de propriedade com valor `undefined` eliminada pela serialização.
+3. JSX/SSR: ajuste exclusivamente no config ambiental auxiliar, sem alteração funcional do componente; os dois casos SSR foram aprovados.
+4. MarketScan: o teste localiza o CTA por `payload.marketScan.sourceId`, confere o ordinal contra `scanItemIndex` e exige o `sourceId` esperado. Preservados seleção pelo snapshot, confirmação humana, ausência de execução antecipada, origem, deduplicação e vínculo com o case.
+5. Lote: somente `crm.batch.intake` em modo `consult` recebe a distinção de resumo agregado; o último cadastro não o transforma em sucesso individual. A apresentação mantém pelo menos duas linhas. O sucesso individual permanece protegido pela validação adicional.
+6. Suporte HTTP: reutilizado `closeHttpContractResources()` no `finally`, removido o import ausente e corrigidas exclusivamente disponibilidade sintética de especialistas e limpeza escopada. A disponibilidade usa `readAgentAvailability`, permissões `read` e política fail-closed.
+
+### Cleanup e preservação
+
+- O controle P-04 e os dois últimos contratos HTTP encerraram naturalmente no escopo aceito; não se usou force-exit para certificar seus resultados.
+- A instância descartável recuperada não continha os nove resíduos da fixture anterior; a pendência foi encerrada por ausência comprovada, sem DELETE administrativo.
+- Após cada último contrato HTTP: zero resíduos da fixture nos 18 conjuntos consultados e zero conexões clientes adicionais, transações ociosas e locks desses clientes nos bancos conferidos.
+- O network guard esteve ativo; os bloqueios registrados foram preservados como evidência e não são apresentados como ausência de tentativas de rede.
+- Nenhuma validação, migration, instalação, geração Prisma ou preparação ambiental foi repetida para produzir esta documentação.
+
+### Ressalvas e limites que permanecem
+
+- **F-04:** comprovadas ordens seriais válidas e bloqueio quando a sessão já está visível. Um save legado autorizado antes da abertura pode confirmar depois dela. Não foi comprovado nem implementado o invariante mais forte de impedir todo commit legado enquanto houver sessão aberta; eventual exigência requer decisão humana e escopo próprio.
+- **Caso 15:** preservada a ressalva de FK da variante com tenant inexistente. Não declarar persistência bem-sucedida em tenant inexistente nem prova além das assertions executadas.
+- **`tenant_recipes`:** o P-04 registrou erros tratados de relação ausente, apesar de aprovado; a lacuna de catálogo/runtime permanece separada e não foi corrigida com schema ou migration adicional.
+- **HTTP 503 dos adapters:** falhas são sintéticas. Nos adapters legados pode haver retorno vazio; o intake guiado o rejeita mantendo o consumo. A aprovação comprova uma tentativa e ausência de redirect/retry no recorte; não homologa providers reais nem normalização transversal de falhas.
+- **Tipagem:** 34 diagnósticos distintos foram reproduzidos na base nos recortes comparáveis aprovados; não se atribuem à composição. Persistem como pendência herdada, sem correções de conveniência, alteração de assertions ou aprovação integral de tipagem. O resultado focal da API oficial não certifica todos os programas.
+- **PostgreSQL não executado:** casos 2 e 4 dispensados por sobreposição com a cobertura aceita; permanecem NÃO EXECUTADOS e não integram as 125 aprovações.
+- As instâncias concorrentes de banco compartilham um processo Node; as falhas por exceção/promessa não equivalem a interrupção real do processo. O recorte atual não certifica provider real, navegador/mobile, staging ou produção. Evidências históricas mantêm suas próprias versões e limites.
+- Mantidas as quatro falhas históricas adicionais, D-ROUTING-01, limites de pausa/recuperação e demais pendências não transportadas; não se declaram resolvidos por esta rodada.
+- Mantidos AUTHZ-ROOT-001, ADR-013, `approval_pending`, as 13 frentes concluídas, freezes, holds e No-Go Ledgers. O complemento suspenso de `imobConversationContract.ts`, a precedência CRM como unidade independente e o cleanup das outras suítes não entram automaticamente neste incremento.
+
+### Risco, rollback e preparação da integração
+
+Risco de integração proposto: **high**, pelo alcance API/Web/Executor/Core/providers e persistência de sessão; mitigado pelas evidências focais, sem certificação produtiva.
+
+Rollback proposto: PR autorizado de reversão dos commits identificados do incremento, após avaliar compatibilidade das sessões abertas e preservar seus eventos e auditoria. Não apagar dados de controle para renovar admissões, não reverter automaticamente as 38 migrations preexistentes e não expor sessões abertas a um caminho que contorne seus controles. O plano executável deve fixar os SHAs e as condições de retorno antes do merge.
+
+Critérios para a próxima etapa: preservar os conteúdos validados; consolidar a documentação sem reclassificar originais internos; confirmar main/ruleset remotos; delimitar branch, stage e commit; obter autorização IPIG da versão exata; publicar via PR com DoD, riscos e rollback; aprovar os checks obrigatórios do novo SHA e obter autorização humana específica para merge. Falha obrigatória interrompe a etapa afetada, sem correção ou rerun automático.
+
+**Classificação da avaliação reutilizada: APTA PARA PREPARAÇÃO DA INTEGRAÇÃO.** Não é aprovação de CI remoto, publicação, merge, deployment, operação, conformidade global ou levantamento de bloqueios. A formalização desta consolidação não cria gate automatizado.

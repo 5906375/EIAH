@@ -1,3 +1,4 @@
+import { closeHttpContractResources } from "./support/httpContractCleanup";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -8,15 +9,6 @@ process.env.REDIS_URL ??= process.env.VITEST_REDIS_URL ?? "redis://127.0.0.1:637
 
 let request: ReturnType<typeof supertest>;
 let prismaGlobal: any;
-let closePrismaResources: () => Promise<unknown>;
-let closeRunEventStream: () => Promise<unknown>;
-let closeRunEventsTransport: () => Promise<unknown>;
-let closeRunQueueConnections: () => Promise<unknown>;
-let closeMemoryResources: () => Promise<unknown>;
-let closeRedisPublisher: () => Promise<unknown>;
-let closeTenantPolicyStoreResources: () => Promise<unknown>;
-let closeCriticalMetricsRedis: () => Promise<unknown>;
-let closeCriticalKillSwitchRedis: () => Promise<unknown>;
 
 function reportActiveHandles(label: string) {
   if (process.env.IMOB_HTTP_TEST_DEBUG_HANDLES !== "1") return;
@@ -77,6 +69,7 @@ const tenantId = `tenant-imob-resolve-${suffix}`;
 const workspaceId = `workspace-imob-resolve-${suffix}`;
 const userId = `user-imob-resolve-${suffix}`;
 const apiToken = `tok-imob-resolve-${suffix}`;
+const specialistItemId = `marketplace-imob-resolve-guardian-${suffix}`;
 
 before(async () => {
   process.env.NODE_ENV = "test";
@@ -89,16 +82,7 @@ before(async () => {
 
   const dbModule = await import("@repo/db");
   prismaGlobal = dbModule.prismaGlobal;
-  closePrismaResources = dbModule.closePrismaResources;
 
-  ({ closeRunEventStream } = await import("../services/runEventStream"));
-  ({ closeRunEventsTransport } = await import("../services/runEvents"));
-  ({ closeRunQueueConnections } = await import("@eiah/core/queue/runQueue"));
-  ({ closeMemoryResources } = await import("../services/memory"));
-  ({ closeRedisPublisher } = await import("@eiah/core/events/redisPublisher"));
-  ({ closeTenantPolicyStoreResources } = await import("@eiah/core/policy/TenantPolicyStore"));
-  ({ closeCriticalMetricsRedis } = await import("../../../../packages/core/src/metrics/criticalMetrics.js"));
-  ({ closeCriticalKillSwitchRedis } = await import("../../../../packages/core/src/security/killSwitch.js"));
 
   const { default: app } = await import("../index");
   request = supertest(app);
@@ -127,56 +111,41 @@ before(async () => {
 });
 
 after(async () => {
-  await (await import("./support/imobInstallationFixture")).cleanupImobInstallationForTest((typeof prismaGlobal !== "undefined" ? prismaGlobal : undefined) as any, [tenantId]);
-  if (!prismaGlobal) return;
-  debugCleanupStep("start");
-  await prismaGlobal.$executeRaw`
-    DELETE FROM memory_events
-    WHERE tenant_id = ${tenantId}
-      AND workspace_id = ${workspaceId}
-  `;
-  debugCleanupStep("after-memory-events");
-  await prismaGlobal.imobCaseEvent.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-case-events");
-  await prismaGlobal.imobCase.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-cases");
-  await prismaGlobal.imobProperty.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-properties");
-  await prismaGlobal.imobOwner.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-owners");
-  await prismaGlobal.imobLead.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-leads");
-  await prismaGlobal.apiToken.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-tokens");
-  await prismaGlobal.user.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-users");
-  await prismaGlobal.workspace.deleteMany({ where: { tenantId } });
-  debugCleanupStep("after-workspaces");
-  await prismaGlobal.tenant.deleteMany({ where: { id: tenantId } });
-  debugCleanupStep("after-tenants");
-  await closeMemoryResources();
-  debugCleanupStep("after-closeMemoryResources");
-  await closeRedisPublisher();
-  debugCleanupStep("after-closeRedisPublisher");
-  await closeTenantPolicyStoreResources();
-  debugCleanupStep("after-closeTenantPolicyStoreResources");
-  await closeCriticalMetricsRedis();
-  debugCleanupStep("after-closeCriticalMetricsRedis");
-  await closeCriticalKillSwitchRedis();
-  debugCleanupStep("after-closeCriticalKillSwitchRedis");
-  await closeRunEventStream();
-  debugCleanupStep("after-closeRunEventStream");
-  await closeRunEventsTransport();
-  debugCleanupStep("after-closeRunEventsTransport");
-  await closeRunQueueConnections();
-  debugCleanupStep("after-closeRunQueueConnections");
-  await closePrismaResources();
-  debugCleanupStep("after-closePrismaResources");
-  destroyResidualNetworkSockets([6379, 5433]);
-  debugCleanupStep("after-destroyResidualNetworkSockets");
-  reportActiveHandles("after-cleanup");
-  if (hasOnlyStdIoHandles()) {
-    setImmediate(() => process.exit(process.exitCode ?? 0));
+  try {
+    await (await import("./support/imobInstallationFixture")).cleanupImobInstallationForTest((typeof prismaGlobal !== "undefined" ? prismaGlobal : undefined) as any, [tenantId]);
+    if (!prismaGlobal) return;
+    debugCleanupStep("start");
+    await prismaGlobal.$executeRaw`
+      DELETE FROM memory_events
+      WHERE tenant_id = ${tenantId}
+        AND workspace_id = ${workspaceId}
+    `;
+    debugCleanupStep("after-memory-events");
+    await prismaGlobal.imobCaseEvent.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-case-events");
+    await prismaGlobal.imobMarketScanRun.deleteMany({ where: { tenantId, workspaceId } });
+    await prismaGlobal.imobCase.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-cases");
+    await prismaGlobal.imobProperty.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-properties");
+    await prismaGlobal.imobOwner.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-owners");
+    await prismaGlobal.imobLead.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-leads");
+    await prismaGlobal.delegationPolicy.deleteMany({
+      where: { delegatorId: tenantId, delegateeId: tenantId, marketplaceId: specialistItemId },
+    });
+    await prismaGlobal.marketplaceItem.deleteMany({ where: { id: specialistItemId, publisherId: tenantId } });
+    await prismaGlobal.apiToken.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-tokens");
+    await prismaGlobal.user.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-users");
+    await prismaGlobal.workspace.deleteMany({ where: { tenantId } });
+    debugCleanupStep("after-workspaces");
+    await prismaGlobal.tenant.deleteMany({ where: { id: tenantId } });
+    debugCleanupStep("after-tenants");
+  } finally {
+    await closeHttpContractResources();
   }
 });
 
@@ -221,6 +190,25 @@ test("IMOB resolve-turn records semantic telemetry for operational guidance", as
 });
 
 test("IMOB resolve-turn records consultive read and specialist telemetry for case guidance", async () => {
+  // Disponibilidade sintética no banco descartável; o catálogo e os gates reais permanecem ativos.
+  const { provisionWorkspaceActionPolicies } = await import("../services/workspaceActionPolicyProvisioning");
+  await prismaGlobal.$transaction(async (tx: any) => {
+    await tx.marketplaceItem.create({
+      data: { id: specialistItemId, type: "agent", name: "guardian", version: "1",
+        publisherId: tenantId, isPublic: false, trustScore: 80 },
+    });
+    await tx.delegationPolicy.create({
+      data: { delegatorId: tenantId, delegateeId: tenantId, marketplaceId: specialistItemId,
+        scope: "read", trustMin: 50, validUntil: new Date(Date.now() + 3_600_000),
+        policyHash: "synthetic-policy-" + suffix, signatureHash: "synthetic-signature-" + suffix },
+    });
+    await provisionWorkspaceActionPolicies({ prisma: tx, tenantId, workspaceId, actionNames: ["guardian"] });
+  });
+  const { readAgentAvailability } = await import("../services/agents");
+  assert.equal((await readAgentAvailability({
+    tenantId, workspaceId, agentIds: ["guardian"], client: prismaGlobal,
+  })).guardian, "available", "a fixture deve comprovar disponibilidade pelo catálogo canônico");
+
   const createdCase = await prismaGlobal.imobCase.create({
     data: {
       tenantId,
@@ -386,9 +374,13 @@ test("IMOB resolve-turn covers market scan offer, read-only scan, snapshot persi
     (cta: any) =>
       typeof cta?.nextMessage === "string"
       && cta.nextMessage.includes("selecionar imóvel")
-      && cta.nextMessage.includes(seededProperty.id),
+      && cta.payload?.marketScan?.sourceId === seededProperty.id,
   );
   assert.ok(selectionCta);
+  assert.equal(
+    selectionCta.nextMessage,
+    `selecionar imóvel ${selectionCta.payload.marketScan.scanItemIndex} do scan`,
+  );
 
   const selection = await request
     .post("/api/imob/chat/resolve-turn")
@@ -405,6 +397,10 @@ test("IMOB resolve-turn covers market scan offer, read-only scan, snapshot persi
   assert.equal(selection.body?.data?.mode, "consult");
   assert.equal(selection.body?.data?.executionRequest, undefined);
   assert.ok(selection.body?.data?.conversationState?.operational?.marketScanSelection?.sourceId);
+  assert.equal(
+    selection.body?.data?.conversationState?.operational?.marketScanSelection?.sourceId,
+    seededProperty.id,
+  );
   assert.equal(
     selection.body?.data?.presentation?.card?.ctas?.some(
       (cta: any) => typeof cta?.nextMessage === "string" && cta.nextMessage.includes("confirmar seleção do scan"),
