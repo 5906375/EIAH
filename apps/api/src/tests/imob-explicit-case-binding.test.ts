@@ -180,6 +180,8 @@ async function callRoute(body: Record<string, unknown>, options: RouteOptions = 
   const permissionDeps = { ...responsibility, sendImobPermissionDenied };
   const actualHandler = evaluate(`module.exports = ${handler!.getText(routeAst)};`, {
     asString, asObject, resolveMissingImobCaseBinding, normalizeImobRouteText,
+    // Este cenário não tem captura guiada ativa; os controles de binding abaixo continuam reais.
+    openPropertyCapture: async () => null,
     imobCrmBusinessRead: classifiers,
     readImobWorkspaceAccessProfile: async () => ({ permissions, responsibleLabel: "Fixture" }),
     ensureImobWorkspacePermission: routeFunction("ensureImobWorkspacePermission", permissionDeps),
