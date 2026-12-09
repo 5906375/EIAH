@@ -35,6 +35,7 @@ function bindings(overrides: Record<string, unknown> = {}) {
 function environment(): Record<string, string | undefined> {
   return {
     META_WHATSAPP_ENABLED: "true", META_WHATSAPP_MODE: "operational",
+    META_WHATSAPP_POST_ENABLED: "true",
     META_WHATSAPP_POLICY_APPROVAL: "synthetic-policy-reference-not-a-real-approval",
     META_WHATSAPP_EXECUTION_APPROVAL: "synthetic-execution-reference-not-a-real-approval",
     META_WHATSAPP_APP_SECRET: appSecret, META_WHATSAPP_VERIFY_TOKEN: verifyToken,
@@ -164,7 +165,7 @@ test("flag defaults off, rejects noncanonical values, performs no persistence an
   }
 });
 test("incomplete config, missing approvals, duplicate bindings and laboratory credentials fail closed", async () => {
-  const required = Object.keys(environment()).filter(key => key !== "META_WHATSAPP_ENABLED");
+  const required = Object.keys(environment()).filter(key => key !== "META_WHATSAPP_ENABLED" && key !== "META_WHATSAPP_POST_ENABLED");
   for (const missing of required) {
     const env = environment(); delete env[missing]; const f = fixture(env);
     assert.equal((await f.post()).status, 503, missing); assert.equal(f.database.transactions, 0);
@@ -193,6 +194,42 @@ test("GET challenge is opaque, bounded, authenticated and never reaches the gene
   assert.equal((await request(f.app).get(path).query({ ...query, "hub.verify_token": "wrong" })).status, 403);
   assert.equal((await request(f.app).get(path).query({ ...query, "hub.challenge": "x".repeat(257) })).status, 403);
   assert.equal(f.genericLogger(), 0); assert.equal(f.database.transactions, 0);
+});
+test("POST admission: default closed and independent of Host", async () => {
+  for (const flag of [undefined, "false", "TRUE", "1"]) {
+    const env = environment();
+    if (flag === undefined) delete env.META_WHATSAPP_POST_ENABLED;
+    else env.META_WHATSAPP_POST_ENABLED = flag;
+    const f = fixture(env);
+    for (const host of ["api-staging.eiah.ia.br", "eiah-api-staging.onrender.com"]) {
+      assert.equal((await f.post().set("Host", host)).status, 403);
+      assert.equal((await f.post("{").set("Host", host)).status, 403);
+      assert.equal((await f.post("x".repeat(16385)).set("Host", host)).status, 403);
+      assert.equal((await request(f.app).post(path).set("Host", host).type("text").send("synthetic")).status, 403);
+      const response = await request(f.app).get(path).set("Host", host).query({
+        "hub.mode": "subscribe", "hub.verify_token": verifyToken, "hub.challenge": "123456789",
+      });
+      assert.equal(response.status, 200); assert.equal(response.text, "123456789");
+    }
+    assert.equal(f.database.transactions, 0); assert.equal(f.database.calls.length, 0);
+    assert.equal(f.database.rows.size, 0); assert.equal(f.database.commits, 0);
+    assert.equal(f.metrics.length, 0); assert.equal(f.genericLogger(), 0);
+  }
+});
+test("POST admission: disable preserves receipts", async () => {
+  const f = fixture();
+  assert.equal((await f.post()).status, 200); assert.equal(f.database.rows.size, 1);
+  const transactions = f.database.transactions, calls = f.database.calls.length, commits = f.database.commits;
+  const receipts = [...f.database.rows], metrics = [...f.metrics];
+  f.env.META_WHATSAPP_POST_ENABLED = "false";
+  assert.equal((await f.post()).status, 403);
+  const response = await request(f.app).get(path).query({
+    "hub.mode": "subscribe", "hub.verify_token": verifyToken, "hub.challenge": "123456789",
+  });
+  assert.equal(response.status, 200); assert.equal(response.text, "123456789");
+  assert.equal(f.database.transactions, transactions); assert.equal(f.database.calls.length, calls);
+  assert.equal(f.database.commits, commits); assert.deepEqual([...f.database.rows], receipts);
+  assert.deepEqual(f.metrics, metrics); assert.equal(f.genericLogger(), 0);
 });
 test("raw bytes are signed before global JSON parsing; whitespace is significant", async () => {
   const f = fixture(); const raw = JSON.stringify(payload(), null, 2);
