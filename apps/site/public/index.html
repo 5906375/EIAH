@@ -15,6 +15,14 @@
      - extensoes por URL direta: /vertical-logistica/, /sessoes-governadas/, /levoutec/ e /imobiliarias/.
      - extensoes especificas por URL direta permanecem fora da navegacao publica.
 
+     Revisao cumulativa 2026-11-30 (v6.3-cumulativa):
+     - eixo de comunicacao: "A IA propoe. O dominio autoriza.";
+     - exemplos "Na pratica" dentro de cada vertical associada (Imoveis, Legal, Logistica), com botao que abre o simulador ja na jornada correspondente;
+     - Imoveis: demos publicadas (/imob/) e coleta guiada de imoveis com sessao duravel como EM VALIDACAO;
+     - WhatsApp Business: EM INTEGRACAO (verificacao do webhook e validacao do fluxo pendentes);
+     - Logistica: Oraculo SC em validacao interna, sem ativacao publica; Pre-DUIMP permanece SHADOW;
+     - preserva identidade visual, video, simulador, parceiros e links vigentes.
+
 -->
 <html lang="pt-BR">
 <head>
@@ -56,14 +64,44 @@
     a{color:#7dd3fc}
     a:hover{color:#bae6fd}
     *{box-sizing:border-box}
+    html{scroll-padding-top:96px}
+    .dc-burger{display:none;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid rgba(148,163,184,.3);background:#0b1730;color:#f8fafc;font:inherit;font-weight:700;font-size:0.846rem;cursor:pointer}
+    .dc-burger:focus-visible{outline:2px solid #4ade80;outline-offset:2px}
     @keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
     @keyframes chatIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
     @keyframes dotPulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
     @keyframes glow{0%,100%{opacity:.55}50%{opacity:1}}
+    .dc-vert > summary{list-style:none;cursor:pointer;border-radius:18px}
+    .dc-vert > summary::-webkit-details-marker{display:none}
+    .dc-vert > summary:focus-visible{outline:2px solid #4ade80;outline-offset:2px}
+    .dc-vert[open] > summary .dc-chev{transform:rotate(180deg)}
+    .dc-vert[open] > summary .dc-vert-short{display:none !important}
+    .dc-vert:hover{border-color:rgba(56,189,248,.32) !important}
+    /* The existing IMOB card is the shared visual contract for products. */
+    .dc-product-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,160px));gap:10px;align-items:start}
+    .dc-product-item{min-width:0}
+    .dc-product-card{display:block;margin-top:12px;text-decoration:none;color:#cbd5e1;border-radius:14px;overflow:hidden;border:1px solid rgba(30,41,59,.9);background:rgba(15,23,42,.62)}
+    .dc-product-card:hover{border-color:rgba(56,189,248,.45)}
+    .dc-product-media{position:relative;display:block}
+    .dc-product-photo{display:block;width:100%}
+    .dc-product-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:8px 10px}
+    .dc-product-caption{display:block;flex:1 1 min-content;min-width:0;font-size:0.675rem;font-weight:700;line-height:1.4;overflow-wrap:normal}
+    .dc-product-status{display:inline-block;flex:0 0 auto;margin-left:auto;max-width:100%;padding:3px 8px;border-radius:999px;font-size:0.594rem;font-weight:800;letter-spacing:.03em;line-height:1.4;white-space:nowrap;color:#1c1917}
+    .dc-product-context{display:block;padding:0 10px 10px;font-size:0.63rem;line-height:1.45;color:#94a3b8}
+    .dc-product-demo{width:100%;margin-top:8px;min-height:40px;padding:8px;border:1px solid rgba(56,189,248,.3);border-radius:12px;background:#0b2746;color:#bae6fd;font-size:0.675rem;font-weight:800;cursor:pointer}
+    .dc-product-card:focus-visible,.dc-product-demo:focus-visible{outline:2px solid #4ade80;outline-offset:2px}
+    @media (max-width:640px){
+      .dc-head{min-height:0 !important;gap:0 !important;padding:8px 0 !important}
+      .dc-burger{display:inline-flex !important}
+      .dc-nav{display:none !important;position:absolute;top:100%;left:0;right:0;flex-direction:column;align-items:stretch !important;justify-content:flex-start !important;gap:0 !important;padding:0 20px 8px;background:rgba(2,6,23,.98);border-bottom:1px solid rgba(30,41,59,.9);box-shadow:0 24px 40px rgba(0,0,0,.45)}
+      .dc-nav.dc-open{display:flex !important}
+      .dc-nav a{display:flex;align-items:center;min-height:48px;padding:0 6px;border-bottom:1px solid rgba(30,41,59,.6);font-size:0.95rem !important}
+    }
+    @media (max-width:640px){.dc-vert > summary{flex-wrap:wrap}.dc-vert-short{display:none !important}}
     @media (max-width:640px){
       .dc-sim-controls{grid-template-columns:1fr !important}
       .dc-sim-body{grid-template-columns:1fr !important}
-      .dc-sim-pipeline{border-right:0 !important;border-bottom:1px solid rgba(148,163,184,.14) !important}
+      .dc-sim-pipeline{display:none !important}
       .dc-wrap{width:min(calc(100% - 56px), 1200px) !important}
     }
   </style>
@@ -72,7 +110,7 @@
 <div style="background:radial-gradient(circle at 12% 0%, rgba(56,189,248,.14), transparent 30%), radial-gradient(circle at 88% 6%, rgba(16,185,129,.09), transparent 24%), #020617; min-height:100vh">
 
   <header style="position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:rgba(2,6,23,.86);border-bottom:1px solid rgba(30,41,59,.9)">
-    <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto;min-height:78px;display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:10px 0">
+    <div class="dc-wrap dc-head" style="width:min(calc(100% - 40px), 1200px);margin:0 auto;min-height:78px;display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:10px 0">
       <a href="#top" style="display:inline-flex;align-items:center;gap:14px;text-decoration:none;color:inherit">
         <img src="eiah-symbol.svg" alt="Símbolo EIAH" style="width:42px;height:42px;border-radius:12px;box-shadow:0 10px 22px rgba(0,0,0,.28)" />
         <div style="display:flex;flex-direction:column;gap:2px">
@@ -80,14 +118,15 @@
           <span style="font-size:0.72rem;color:#94a3b8">Agentic AI governada</span>
         </div>
       </a>
-      <nav aria-label="Navegação principal" style="display:flex;gap:22px;align-items:center;flex-wrap:wrap;justify-content:center">
-        <a href="#eiah" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">O que é</a>
-        <a href="#agentic" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Agentic IA</a>
-        <a href="#simulador" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Simulador</a>
-        <a href="#agentes" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Agentes</a>
-        <a href="#verticais" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Verticais</a>
-        <a href="#parceiros" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Parceiros</a>
-        <a href="#governanca" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Governança</a>
+      <button type="button" class="dc-burger" aria-controls="menuNav" aria-expanded="{{ menuExpanded }}" aria-label="{{ menuLabel }}" onClick="{{ toggleMenu }}">
+        <span aria-hidden="true" style="font-size:1.25rem;line-height:1">{{ menuIcon }}</span><span>Menu</span>
+      </button>
+      <nav id="menuNav" class="dc-nav {{ navOpenClass }}" aria-label="Navegação principal" style="display:flex;gap:22px;align-items:center;flex-wrap:wrap;justify-content:center">
+        <a href="#eiah" onClick="{{ closeMenu }}" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">O que é</a>
+        <a href="#agentic" onClick="{{ closeMenu }}" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Como funciona</a>
+        <a href="#simulador" onClick="{{ closeMenu }}" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Simulador</a>
+        <a href="#verticais" onClick="{{ closeMenu }}" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Verticais</a>
+        <a href="#parceiros" onClick="{{ closeMenu }}" style="font-size:0.846rem;color:#cbd5e1;text-decoration:none" style-hover="color:#38bdf8">Parceiros</a>
       </nav>
     </div>
   </header>
@@ -97,19 +136,17 @@
       <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr));gap:36px;align-items:center">
         <div style="min-width:0;animation:fadeUp .7s ease both">
           <span style="display:inline-flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.2);color:#bae6fd;font-size:0.774rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase"><span style="width:8px;height:8px;border-radius:50%;background:#38bdf8;animation:glow 2.2s ease-in-out infinite"></span>Plataforma EIAH · validação controlada</span>
-          <h1 style="margin:20px 0 18px;font-size:clamp(1.71rem, 3.06vw, 2.88rem);line-height:1.08;letter-spacing:-.025em;font-weight:800">EIAH — Agentic AI governada para operações críticas</h1>
+          <h1 style="margin:20px 0 12px;font-size:clamp(1.71rem, 3.06vw, 2.88rem);line-height:1.08;letter-spacing:-.025em;font-weight:800">EIAH — Agentic AI governada para operações críticas</h1>
+          <p style="margin:0 0 18px;font-size:clamp(1.0rem, 1.3vw, 1.2rem);font-weight:800;letter-spacing:-.01em;color:#7dd3fc">A IA propõe. O domínio autoriza.</p>
           <p style="margin:0;font-size:clamp(0.846rem, 0.99vw, 0.945rem);line-height:1.65;color:#cbd5e1;max-width:62ch">Uma plataforma para organizar agentes, decisões, políticas, evidências e autoridade humana em fluxos governados e auditáveis. O Front Door estrutura a entrada; verticais especializadas aprofundam o contexto conforme o domínio.</p>
 
           <p style="margin:14px 0 0;font-size:0.801rem;line-height:1.6;color:#94a3b8;max-width:62ch;padding-left:14px;border-left:2px solid rgba(56,189,248,.35)">Esta página é institucional. Ela demonstra capacidades e estados públicos sem conectar ambientes operacionais, executar ações externas ou expor runtimes críticos. Cada vertical deve ser lida pelo status indicado.</p>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr));gap:14px;margin-top:30px">
-            <sc-for list="{{ trustPoints }}" as="tp" hint-placeholder-count="3">
-              <div style="background:rgba(15,23,42,.78);border:1px solid rgba(30,41,59,.95);border-radius:18px;padding:18px;transition:transform .2s ease,border-color .2s ease" style-hover="transform:translateY(-3px);border-color:rgba(56,189,248,.35)">
-                <strong style="display:block;font-size:0.9rem">{{ tp.title }}</strong>
-                <span style="display:block;margin-top:8px;color:#94a3b8;font-size:0.837rem;line-height:1.55">{{ tp.desc }}</span>
-              </div>
-            </sc-for>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:24px">
+            <a href="#simulador" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border-radius:14px;font-weight:800;font-size:0.846rem;background:#38bdf8;color:#062032;text-decoration:none" style-hover="transform:translateY(-1px)">Ver o Front Door em ação</a>
           </div>
+
+
         </div>
 
         <aside aria-label="Vídeo institucional EIAH" style="min-width:0;border-radius:26px;overflow:hidden;border:1px solid rgba(56,189,248,.24);background:#000814;box-shadow:0 30px 90px rgba(2,6,23,.5);animation:fadeUp .7s ease .1s both;display:flex;align-items:center;justify-content:center">
@@ -124,6 +161,7 @@
           <h2 style="margin:0 0 14px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">O que é a EIAH</h2>
           <p style="margin:0;color:#94a3b8;font-size:0.846rem;line-height:1.65">A EIAH é uma plataforma de Agentic AI governada que conecta entrada conversacional, contexto de domínio, políticas, autoridade e evidências na mesma jornada. Em fluxos já implementados, tenant e workspace, gates fail-closed, casos governados e registros verificáveis ajudam a manter decisões sensíveis dentro de limites explícitos. A cobertura varia conforme a vertical e o estado público indicado.</p>
         </div>
+
       </div>
     </section>
 
@@ -134,44 +172,44 @@
           <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">Esta demonstração reproduz, de forma estática, jornadas e capacidades com material público suficiente para explicação: contexto, escopo, validação de autoridade, revisão humana e comprovante. Nenhum runtime real é acionado nesta página.</p>
         </div>
 
-        <div style="max-width:960px;margin:0 auto;border:1px solid rgba(96,165,250,.28);border-radius:26px;background:linear-gradient(180deg,rgba(8,20,40,.95),rgba(3,12,28,.98));box-shadow:0 28px 90px rgba(0,0,0,.35);overflow:hidden">
-          <header style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 22px;border-bottom:1px solid rgba(148,163,184,.14)">
+        <div style="max-width:960px;margin:0 auto;border:1px solid rgba(34,197,94,.28);border-radius:26px;background:linear-gradient(180deg,#111815,#0b100e);box-shadow:0 28px 90px rgba(0,0,0,.35);overflow:hidden">
+          <header style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:20px 22px;border-bottom:1px solid rgba(120,150,135,.2)">
             <div style="display:flex;align-items:center;gap:12px">
               <img src="eiah-symbol.svg" alt="Símbolo EIAH" style="width:38px;height:38px" />
               <div><strong style="display:block">EIAH Front Door</strong><span style="display:block;color:#94a3b8;font-size:0.72rem;margin-top:2px">Demonstração estática de um fluxo governado</span></div>
             </div>
-            <span style="border:1px solid rgba(45,212,191,.42);background:rgba(45,212,191,.1);color:#8ff7e8;border-radius:999px;padding:8px 12px;font-size:0.666rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap">{{ statusLabel }}</span>
+            <span style="border:1px solid rgba(34,197,94,.42);background:rgba(34,197,94,.1);color:#86efac;border-radius:999px;padding:8px 12px;font-size:0.666rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap">{{ statusLabel }}</span>
           </header>
 
-          <form onSubmit="{{ onSubmit }}" style="padding:18px 22px;border-bottom:1px solid rgba(148,163,184,.14);background:rgba(5,17,35,.68)">
-            <p style="margin:0 0 16px;border:1px solid rgba(45,212,191,.3);background:rgba(8,51,49,.22);border-radius:14px;padding:12px 14px;color:#c9f7ee;font-size:0.765rem;line-height:1.5">Esta é uma simulação institucional estática. Ela não consulta sistemas, não aciona agentes ou providers e não gera receipts reais. Não insira dados pessoais, confidenciais ou sensíveis.</p>
+          <form onSubmit="{{ onSubmit }}" style="padding:18px 22px;border-bottom:1px solid rgba(120,150,135,.2);background:rgba(14,21,18,.85)">
+            <p style="margin:0 0 16px;border:1px solid rgba(34,197,94,.3);background:rgba(5,46,22,.35);border-radius:14px;padding:12px 14px;color:#bbf7d0;font-size:0.765rem;line-height:1.5">Esta é uma simulação institucional estática. Ela não consulta sistemas, não aciona agentes ou providers e não gera receipts reais. Não insira dados pessoais, confidenciais ou sensíveis.</p>
 
             <div class="dc-sim-controls" style="display:grid;grid-template-columns:minmax(min(100%, 190px), 1fr) auto;gap:12px;align-items:start">
               <div>
                 <label for="scenarioSelect" style="display:block;font-size:0.702rem;font-weight:800;margin-bottom:7px;color:#dcebf5">Jornada demonstrativa</label>
-                <select id="scenarioSelect" value="{{ selectedId }}" onChange="{{ onSelectChange }}" style="box-sizing:border-box;width:100%;height:48px;border:1px solid rgba(96,165,250,.35);border-radius:12px;background:#071426;color:#fff;padding:0 12px;font:inherit;outline:none" style-focus="border-color:#38bdf8;box-shadow:0 0 0 4px rgba(56,189,248,.15)">
-                  <sc-for list="{{ scenarios }}" as="s" hint-placeholder-count="7">
+                <select id="scenarioSelect" value="{{ selectedId }}" onChange="{{ onSelectChange }}" style="box-sizing:border-box;width:100%;height:48px;border:1px solid rgba(34,197,94,.35);border-radius:12px;background:#0e1512;color:#fff;padding:0 12px;font:inherit;outline:none" style-focus="border-color:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.15)">
+                  <sc-for list="{{ scenarios }}" as="s" hint-placeholder-count="14">
                     <option value="{{ s.id }}">{{ s.optionLabel }}</option>
                   </sc-for>
                 </select>
               </div>
-              <button type="submit" disabled="{{ running }}" style="box-sizing:border-box;height:48px;margin-top:21px;white-space:nowrap;border:0;border-radius:12px;padding:0 22px;font-weight:800;background:#38bdf8;color:#062032;cursor:pointer;transition:opacity .15s ease,transform .15s ease" style-hover="transform:translateY(-1px)">Executar</button>
+              <button type="submit" disabled="{{ running }}" style="box-sizing:border-box;height:48px;margin-top:21px;white-space:nowrap;border:0;border-radius:12px;padding:0 22px;font-weight:800;background:#22c55e;color:#052e16;cursor:pointer;transition:opacity .15s ease,transform .15s ease" style-hover="transform:translateY(-1px)">Executar</button>
             </div>
           </form>
 
           <div aria-label="Progresso da simulação" style="padding:16px 22px 0">
             <div style="display:flex;align-items:center;gap:12px">
-              <span style="color:#94a3b8;font-size:0.684rem;text-transform:uppercase;letter-spacing:.08em">Simulação · {{ pipelineLabel }}</span>
-              <span style="margin-left:6px;padding:5px 8px;border-radius:999px;background:rgba(56,189,248,.1);border:1px solid rgba(56,189,248,.22);color:#bae6fd;font-size:0.594rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase">{{ pipelineStatus }}</span>
-              <strong style="margin-left:auto;color:#7dd3fc;font-size:0.72rem">{{ percentLabel }}</strong>
+              <span style="color:#94a3b8;font-size:0.684rem;text-transform:uppercase;letter-spacing:.08em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">Simulação · {{ pipelineLabel }}</span>
+              <span style="margin-left:6px;padding:5px 8px;border-radius:999px;background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.22);color:#bbf7d0;font-size:0.594rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase">{{ pipelineStatus }}</span>
+              <strong style="margin-left:auto;color:#4ade80;font-size:0.72rem">{{ percentLabel }}</strong>
             </div>
-            <div style="height:8px;border-radius:99px;background:#071326;border:1px solid rgba(96,165,250,.24);overflow:hidden;margin:10px 0 4px">
-              <div style="height:100%;background:linear-gradient(90deg,#2dd4bf,#38bdf8);transition:width .42s ease;width:{{ percentWidth }}"></div>
+            <div style="height:8px;border-radius:99px;background:#0b120f;border:1px solid rgba(34,197,94,.24);overflow:hidden;margin:10px 0 4px">
+              <div style="height:100%;background:linear-gradient(90deg,#16a34a,#4ade80);transition:width .42s ease;width:{{ percentWidth }}"></div>
             </div>
           </div>
 
           <div class="dc-sim-body" style="display:grid;grid-template-columns:minmax(230px,.85fr) minmax(0,1.4fr)">
-            <div class="dc-sim-pipeline" aria-label="Pipeline de execução" style="padding:16px 18px 20px;border-right:1px solid rgba(148,163,184,.14);background:rgba(3,10,24,.5)">
+            <div class="dc-sim-pipeline" aria-label="Pipeline de execução" style="padding:16px 18px 20px;border-right:1px solid rgba(120,150,135,.2);background:rgba(9,14,12,.7)">
               <sc-for list="{{ pipelineStages }}" as="ps" hint-placeholder-count="6">
                 <div style="display:flex;gap:12px;padding-bottom:16px;position:relative">
                   <div style="display:flex;flex-direction:column;align-items:center;flex:0 0 14px">
@@ -180,17 +218,19 @@
                   </div>
                   <div style="padding-bottom:2px">
                     <strong style="display:block;font-size:0.702rem;color:{{ ps.titleColor }}">{{ ps.title }}</strong>
-                    <span style="display:block;margin-top:3px;color:#7f9bb5;font-size:0.63rem;line-height:1.5">{{ ps.desc }}</span>
+                    <span style="display:block;margin-top:3px;color:#8a9d93;font-size:0.63rem;line-height:1.5">{{ ps.desc }}</span>
                   </div>
                 </div>
               </sc-for>
             </div>
 
-            <div id="runtimeChat" ref="{{ chatRef }}" aria-live="polite" aria-label="Conversa demonstrativa do runtime" style="height:min(56vh,540px);min-height:360px;overflow:auto;padding:18px 22px 22px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;background:rgba(2,8,20,.35)">
+            <div id="runtimeChat" ref="{{ chatRef }}" aria-live="polite" aria-label="Conversa demonstrativa do runtime" style="height:min(56vh,540px);min-height:360px;overflow:auto;padding:18px 22px 22px;display:flex;flex-direction:column;gap:14px;scroll-behavior:smooth;background:rgba(8,12,10,.5)">
             <sc-for list="{{ messages }}" as="m" hint-placeholder-count="2">
               <article style="display:flex;gap:9px;max-width:88%;animation:chatIn .28s ease both;align-self:{{ m.align }};flex-direction:{{ m.flexDir }}">
-                <span style="width:30px;height:30px;flex:0 0 30px;border-radius:50%;display:grid;place-items:center;font-size:0.702rem;font-weight:900;background:{{ m.avatarBg }};border:1px solid {{ m.avatarBorder }};color:#c8efff">{{ m.avatarLetter }}</span>
+                <sc-if value="{{ m.isAgent }}" hint-placeholder-val="{{ true }}"><img src="agente-recepcao.webp" alt="Agente Recepção EIAH" width="34" height="34" style="width:34px;height:34px;flex:0 0 34px;border-radius:50%;object-fit:cover;background:#e8eef5;border:1px solid rgba(74,222,128,.55)" /></sc-if>
+                <sc-if value="{{ m.isUser }}" hint-placeholder-val="{{ false }}"><span style="width:30px;height:30px;flex:0 0 30px;border-radius:50%;display:grid;place-items:center;font-size:0.702rem;font-weight:900;background:{{ m.avatarBg }};border:1px solid {{ m.avatarBorder }};color:#d1fae5">{{ m.avatarLetter }}</span></sc-if>
                 <div style="border:1px solid {{ m.bubbleBorder }};background:{{ m.bubbleBg }};border-radius:{{ m.bubbleRadius }};padding:11px 13px;color:#e8f2f8;line-height:1.5;font-size:0.738rem">
+                  <span style="display:block;margin-bottom:4px;font-size:0.594rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#4ade80;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">{{ m.author }}</span>
                   <sc-if value="{{ m.title }}" hint-placeholder-val="{{ true }}">
                     <strong style="display:block;color:#fff;margin-bottom:5px;font-size:0.765rem">{{ m.title }}</strong>
                   </sc-if>
@@ -198,28 +238,28 @@
                     <p style="margin:0 0 6px;font-size:0.684rem">{{ p }}</p>
                   </sc-for>
                   <sc-if value="{{ m.receipt }}" hint-placeholder-val="{{ false }}">
-                    <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.5;color:#b9d9e8;overflow-wrap:anywhere">{{ m.receipt }}</div>
+                    <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.5;color:#a7c4b5;overflow-wrap:anywhere">{{ m.receipt }}</div>
                   </sc-if>
-                  <span style="display:block;color:#7f9bb5;font-size:0.594rem;margin-top:6px">{{ m.time }}</span>
+                  <span style="display:block;color:#8a9d93;font-size:0.594rem;margin-top:6px">{{ m.time }}</span>
                 </div>
               </article>
             </sc-for>
             <sc-if value="{{ waiting }}" hint-placeholder-val="{{ false }}">
               <article style="display:flex;gap:9px;max-width:60%;align-self:flex-start">
-                <span style="width:30px;height:30px;flex:0 0 30px;border-radius:50%;display:grid;place-items:center;font-size:0.702rem;font-weight:900;background:#0c3154;border:1px solid rgba(56,189,248,.5);color:#c8efff">E</span>
-                <div style="border:1px solid rgba(96,165,250,.25);background:#0a213d;border-radius:4px 14px 14px 14px;padding:14px 16px;display:flex;gap:5px;align-items:center">
-                  <span style="width:6px;height:6px;border-radius:50%;background:#7dd3fc;animation:dotPulse 1.2s infinite ease-in-out"></span>
-                  <span style="width:6px;height:6px;border-radius:50%;background:#7dd3fc;animation:dotPulse 1.2s infinite ease-in-out .15s"></span>
-                  <span style="width:6px;height:6px;border-radius:50%;background:#7dd3fc;animation:dotPulse 1.2s infinite ease-in-out .3s"></span>
+                <img src="agente-recepcao.webp" alt="Agente Recepção EIAH" width="34" height="34" style="width:34px;height:34px;flex:0 0 34px;border-radius:50%;object-fit:cover;background:#e8eef5;border:1px solid rgba(74,222,128,.55)" />
+                <div style="border:1px solid rgba(34,197,94,.25);background:#12201a;border-radius:4px 14px 14px 14px;padding:14px 16px;display:flex;gap:5px;align-items:center">
+                  <span style="width:6px;height:6px;border-radius:50%;background:#4ade80;animation:dotPulse 1.2s infinite ease-in-out"></span>
+                  <span style="width:6px;height:6px;border-radius:50%;background:#4ade80;animation:dotPulse 1.2s infinite ease-in-out .15s"></span>
+                  <span style="width:6px;height:6px;border-radius:50%;background:#4ade80;animation:dotPulse 1.2s infinite ease-in-out .3s"></span>
                 </div>
               </article>
             </sc-if>
           </div>
           </div>
 
-          <footer style="padding:14px 22px 20px;border-top:1px solid rgba(148,163,184,.14);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
+          <footer style="padding:14px 22px 20px;border-top:1px solid rgba(120,150,135,.2);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
             <span style="color:#94a3b8;font-size:0.648rem">Preview estático · contexto isolado · ações externas bloqueadas</span>
-            <button type="button" onClick="{{ onReset }}" style="border:1px solid rgba(96,165,250,.32);background:#0b2746;color:#fff;border-radius:12px;padding:10px 14px;font-weight:800;cursor:pointer;transition:border-color .15s ease" style-hover="border-color:rgba(56,189,248,.7)">Nova simulação</button>
+            <button type="button" onClick="{{ onReset }}" style="border:1px solid rgba(34,197,94,.32);background:#14201a;color:#fff;border-radius:12px;padding:10px 14px;font-weight:800;cursor:pointer;transition:border-color .15s ease" style-hover="border-color:rgba(34,197,94,.7)">Nova simulação</button>
           </footer>
         </div>
       </div>
@@ -227,38 +267,20 @@
 
     <section id="agentic" style="padding:40px 0">
       <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto">
-        <div style="margin-bottom:20px;max-width:760px">
+        <div style="margin-bottom:20px;max-width:800px">
           <h2 style="margin:0 0 10px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">Como a EIAH organiza operações agênticas</h2>
-          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">O Front Door organiza intenção e contexto; a vertical especializada aplica regras do domínio; a plataforma valida escopo e autoridade; a revisão humana entra quando exigida; e a evidência registra o resultado. A profundidade e a disponibilidade de cada etapa dependem do fluxo e do estado público da capacidade.</p>
+          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">A IA propõe; o domínio autoriza. Agentic AI não equivale a autonomia irrestrita: a decisão só avança dentro de escopo, policy e revisão humana, e quando uma condição obrigatória não pode ser provada, a ação é bloqueada. A orquestração multi-vertical segue em evolução, e a profundidade de cada etapa depende do fluxo e do estado público da capacidade.</p>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr));gap:18px">
-          <sc-for list="{{ agenticPanels }}" as="ap" hint-placeholder-count="2">
-            <div style="background:linear-gradient(180deg, rgba(15,23,42,.94), rgba(12,18,34,.96));border:1px solid rgba(30,41,59,.95);border-radius:24px;box-shadow:0 30px 80px rgba(2,6,23,.45);padding:26px">
-              <h3 style="margin:0 0 10px;font-size:0.918rem;font-weight:800">{{ ap.title }}</h3>
-              <p style="margin:0;color:#94a3b8;line-height:1.7">{{ ap.desc }}</p>
-            </div>
-          </sc-for>
-        </div>
-      </div>
-    </section>
-
-    <section id="agentes" style="padding:40px 0">
-      <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto">
-        <div style="margin-bottom:20px;max-width:760px">
-          <h2 style="margin:0 0 10px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">Da intenção à decisão governada</h2>
-          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">A EIAH separa experiência, domínio, autoridade e evidência. A interface não cria permissão: ela apresenta uma jornada cuja decisão precisa respeitar contratos, escopo, policies e os limites aplicáveis ao fluxo.</p>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr));gap:18px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr));gap:14px">
           <sc-for list="{{ archSteps }}" as="step" hint-placeholder-count="5">
-            <div style="display:flex;gap:16px;align-items:flex-start;padding:22px;border-radius:24px;background:linear-gradient(180deg, rgba(15,23,42,.94), rgba(12,18,34,.96));border:1px solid rgba(30,41,59,.95);box-shadow:0 30px 80px rgba(2,6,23,.45)">
-              <div style="width:36px;height:36px;flex:0 0 36px;border-radius:999px;display:grid;place-items:center;background:rgba(56,189,248,.18);color:#bae6fd;font-weight:900">{{ step.index }}</div>
-              <div>
-                <h3 style="margin:0 0 10px;font-size:0.9rem;font-weight:800">{{ step.title }}</h3>
-                <p style="margin:0;color:#94a3b8;line-height:1.65">{{ step.desc }}</p>
-              </div>
+            <div style="padding:18px;border-radius:20px;background:linear-gradient(180deg, rgba(15,23,42,.94), rgba(12,18,34,.96));border:1px solid rgba(30,41,59,.95)">
+              <div style="width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:rgba(56,189,248,.18);color:#bae6fd;font-weight:900;font-size:0.8rem">{{ step.index }}</div>
+              <h3 style="margin:12px 0 6px;font-size:0.855rem;font-weight:800">{{ step.title }}</h3>
+              <p style="margin:0;color:#94a3b8;line-height:1.55;font-size:0.765rem">{{ step.desc }}</p>
             </div>
           </sc-for>
         </div>
+        <p id="governanca" style="margin:0;padding:0"></p>
       </div>
     </section>
 
@@ -266,30 +288,90 @@
       <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto">
         <div style="margin-bottom:20px;max-width:760px">
           <h2 style="margin:0 0 10px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">Verticais e estados públicos</h2>
-          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">Cada vertical aparece com seu estado público atual. PILOTO, PREVIEW, EXPERIMENTAL, SHADOW, DISCOVERY e ROADMAP representam níveis diferentes de validação e não significam disponibilidade operacional equivalente.</p>
+          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">Cada vertical aparece com seu estado público atual. PILOTO, PREVIEW, EXPERIMENTAL, SHADOW, DISCOVERY, ROADMAP, EM VALIDAÇÃO e EM INTEGRAÇÃO representam níveis diferentes de validação e não significam disponibilidade operacional equivalente.</p>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr));gap:18px">
-          <sc-for list="{{ verticals }}" as="v" hint-placeholder-count="7">
-            <div style="padding:22px;border-radius:24px;background:rgba(2,6,23,.52);border:1px solid rgba(30,41,59,.78);transition:transform .2s ease,border-color .2s ease" style-hover="transform:translateY(-4px);border-color:rgba(56,189,248,.32)">
-              <h3 style="margin:0 0 10px;font-size:0.882rem;font-weight:800">{{ v.title }}</h3>
-              <p style="margin:0;color:#94a3b8;line-height:1.6">{{ v.desc }}</p>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px">
-                <span style="display:inline-flex;padding:8px 12px;border-radius:999px;font-size:0.72rem;font-weight:800;background:{{ v.pillBg }};color:{{ v.pillFg }}">{{ v.pill }}</span>
-                <sc-if value="{{ v.href }}" hint-placeholder-val="{{ false }}">
-                  <a href="{{ v.href }}" style="display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;border-radius:999px;border:1px solid rgba(56,189,248,.3);color:#bae6fd;text-decoration:none;font-size:0.72rem;font-weight:800">{{ v.cta }}</a>
-                </sc-if>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <sc-for list="{{ verticals }}" as="v" hint-placeholder-count="8">
+            <details class="dc-vert" style="border-radius:18px;background:rgba(2,6,23,.52);border:1px solid rgba(30,41,59,.78)">
+              <summary style="display:flex;align-items:center;gap:14px;padding:14px 18px;min-height:56px">
+                <span style="flex:1 1 auto;min-width:0">
+                  <strong style="display:block;font-size:0.9rem;font-weight:800">{{ v.title }}</strong>
+                  <span class="dc-vert-short" style="display:block;margin-top:3px;color:#94a3b8;font-size:0.738rem;line-height:1.45">{{ v.short }}</span>
+                </span>
+                <span style="flex:0 0 auto;display:inline-flex;padding:6px 11px;border-radius:999px;font-size:0.675rem;font-weight:800;white-space:nowrap;background:{{ v.pillBg }};color:{{ v.pillFg }}">{{ v.pill }}</span>
+                <span class="dc-chev" aria-hidden="true" style="flex:0 0 auto;color:#94a3b8;transition:transform .2s ease">▾</span>
+              </summary>
+              <div style="padding:0 18px 18px">
+                <p style="margin:0;color:#94a3b8;line-height:1.6;font-size:0.8rem;max-width:80ch">{{ v.desc }}</p>
+                <div class="dc-product-grid">
+                  <sc-for list="{{ v.images }}" as="im" hint-placeholder-count="0">
+                    <div data-product="{{ im.simId }}" class="dc-product-item">
+                    <sc-if value="{{ im.href }}" hint-placeholder-val="{{ true }}"><a href="{{ im.href }}" onClick="{{ im.open }}" class="dc-product-card">
+                      <span class="dc-product-media">
+                        <img src="{{ im.src }}" alt="{{ im.alt }}" width="{{ im.w }}" height="{{ im.h }}" loading="lazy" class="dc-product-photo" style="height:{{ im.displayHeight }};aspect-ratio:{{ im.aspectRatio }};object-fit:{{ im.fit }};object-position:{{ im.pos }}" />
+                      </span>
+                      <span class="dc-product-footer">
+                        <span class="dc-product-caption">{{ im.caption }}</span>
+                        <sc-if value="{{ im.badge }}" hint-placeholder-val="{{ false }}"><span class="dc-product-status" style="background:{{ im.badgeBg }}">{{ im.badge }}</span></sc-if>
+                      </span>
+                    </a></sc-if>
+                    <sc-if value="{{ im.soon }}" hint-placeholder-val="{{ false }}"><div class="dc-product-card" style="cursor:default">
+                      <span class="dc-product-media">
+                        <img src="{{ im.src }}" alt="{{ im.alt }}" width="{{ im.w }}" height="{{ im.h }}" loading="lazy" class="dc-product-photo" style="height:{{ im.displayHeight }};aspect-ratio:{{ im.aspectRatio }};object-fit:{{ im.fit }};object-position:{{ im.pos }}" />
+                      </span>
+                      <span class="dc-product-footer">
+                        <span class="dc-product-caption">{{ im.caption }}</span>
+                        <sc-if value="{{ im.badge }}" hint-placeholder-val="{{ false }}"><span class="dc-product-status" style="background:{{ im.badgeBg }}">{{ im.badge }}</span></sc-if>
+                      </span>
+                    </div></sc-if>
+                    <sc-if value="{{ im.complementaryDemo }}" hint-placeholder-val="{{ false }}">
+                      <button type="button" onClick="{{ im.openDemo }}" class="dc-product-demo">Ver jornada demonstrativa</button>
+                    </sc-if>
+                    </div>
+                  </sc-for>
+                  <sc-if value="{{ v.title === 'Marketing + Radar' }}" hint-placeholder-val="{{ false }}">
+            <figure data-product="coordinator" class="dc-product-item" style="margin:0">
+              <a href="#simulador" onClick="{{ openCoordinator }}" class="dc-product-card" aria-label="EIAH Coordinator — ver jornada demonstrativa">
+                <span class="dc-product-media"><img src="/imagens/produtos/eiah-coordinator.webp" alt="EIAH Coordinator — coordenação transversal pelo Front Door" width="570" height="345" loading="lazy" class="dc-product-photo" style="height:auto;aspect-ratio:38 / 23" /></span>
+                <span class="dc-product-footer">
+                  <span class="dc-product-caption">EIAH Coordinator</span>
+                  <span class="dc-product-status" style="background:rgba(250,204,21,.95)">DEMO</span>
+                </span>
+                <span class="dc-product-context">Capacidade transversal</span>
+              </a>
+            </figure>
+                  </sc-if>
+                  <sc-if value="{{ v.title === 'Imóveis' }}" hint-placeholder-val="{{ false }}">
+                    <div data-product="imobcadastro" class="dc-product-item">
+                      <a href="#simulador" onClick="{{ v.openSim }}" class="dc-product-card">
+                        <span class="dc-product-media">
+                          <img src="/imagens/produtos/imob-coleta-guiada.webp" alt="Corretora revisando a coleta guiada de um imóvel em um tablet" width="570" height="345" loading="lazy" class="dc-product-photo" style="height:auto;aspect-ratio:38 / 23;object-fit:contain" />
+                        </span>
+                        <span class="dc-product-footer">
+                          <span class="dc-product-caption">Coleta guiada de imóveis</span>
+                          <span class="dc-product-status" style="background:{{ v.highlights[0].pillBg }};color:{{ v.highlights[0].pillFg }}">{{ v.highlights[0].pill }}</span>
+                        </span>
+                        <span class="dc-product-context">{{ v.highlights[0].label }}</span>
+                      </a>
+                    </div>
+                    <div data-product="imob-whatsapp-business" class="dc-product-item">
+                      <div class="dc-product-card" style="cursor:default">
+                        <span class="dc-product-media">
+                          <img src="/imagens/produtos/imob-whatsapp-business.webp" alt="Corretor com celular e balões ilustrativos de uma conversa sobre imóvel" width="570" height="345" loading="lazy" class="dc-product-photo" style="height:auto;aspect-ratio:38 / 23;object-fit:contain" />
+                        </span>
+                        <span class="dc-product-footer">
+                          <span class="dc-product-caption">{{ v.highlights[1].label }}</span>
+                          <span class="dc-product-status" style="background:{{ v.highlights[1].pillBg }};color:{{ v.highlights[1].pillFg }}">{{ v.highlights[1].pill }}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </sc-if>
+                </div>
               </div>
-            </div>
+            </details>
           </sc-for>
         </div>
-
-        <div style="margin-top:20px;padding:24px;border-radius:24px;background:rgba(30,27,75,.42);border:1px solid rgba(129,140,248,.34)">
-          <span style="display:block;font-size:0.666rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#a5b4fc">Capacidade transversal</span>
-          <h3 style="margin:8px 0 10px;font-size:0.936rem;font-weight:800">EIAH Guardian</h3>
-          <p style="margin:0;color:#c7d2fe;line-height:1.6;font-size:0.828rem">Capacidade transversal em preview que reúne padrões de policy, bloqueio seguro, evidência, integridade e auditoria já materializados em diferentes partes do Core. A cobertura não deve ser interpretada como sistêmica ou irrestrita; ações críticas permanecem sujeitas às regras e à autoridade aplicável ao fluxo.</p>
-          <span style="display:inline-flex;margin-top:16px;padding:8px 12px;border-radius:999px;font-size:0.72rem;font-weight:800;background:rgba(56,189,248,.92);color:#020617">PREVIEW</span>
-        </div>
-      </div>
+</div>
     </section>
 
     <section id="parceiros" style="padding:40px 0">
@@ -298,15 +380,14 @@
           <h2 style="margin:0 0 10px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">Formas de colaboração no ecossistema EIAH</h2>
           <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">A EIAH trabalha com organizações que integram tecnologia, apoiam implantação, desenvolvem mercado ou fortalecem o ecossistema. A modalidade depende do projeto, do estágio da vertical e de avaliação de aderência — não existe participação automática apenas por atuar em determinado setor.</p>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr));gap:18px">
+        <div style="display:flex;flex-direction:column;gap:10px">
           <sc-for list="{{ partnerModes }}" as="pm" hint-placeholder-count="4">
-            <div style="display:flex;flex-direction:column;padding:22px;border-radius:24px;background:rgba(2,6,23,.52);border:1px solid rgba(30,41,59,.78);transition:transform .2s ease,border-color .2s ease" style-hover="transform:translateY(-4px);border-color:rgba(56,189,248,.32)">
-              <h3 style="margin:0 0 10px;font-size:0.882rem;font-weight:800">{{ pm.title }}</h3>
-              <p style="margin:0;color:#94a3b8;line-height:1.6">{{ pm.desc }}</p>
-              <div style="margin-top:auto;display:flex;flex-direction:column;gap:14px;padding-top:18px">
-                <span style="display:inline-flex;align-self:flex-start;padding:8px 12px;border-radius:999px;font-size:0.72rem;font-weight:800;background:rgba(56,189,248,.9);color:#020617">{{ pm.pill }}</span>
-                <button type="button" onClick="{{ pm.openProgram }}" style="display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border:0;border-radius:10px;font-weight:800;font-size:0.774rem;background:#38bdf8;color:#062032;cursor:pointer;transition:transform .18s ease" style-hover="transform:translateY(-1px)">Conhecer modalidade</button>
+            <div class="dc-partner" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px;min-height:56px;border-radius:18px;background:rgba(2,6,23,.52);border:1px solid rgba(30,41,59,.78);transition:border-color .2s ease" style-hover="border-color:rgba(56,189,248,.32)">
+              <div style="flex:1 1 260px;min-width:0">
+                <strong style="display:block;font-size:0.9rem;font-weight:800">{{ pm.title }}</strong>
+                <span style="display:block;margin-top:3px;color:#94a3b8;font-size:0.765rem;line-height:1.5">{{ pm.desc }}</span>
               </div>
+              <button type="button" onClick="{{ pm.openProgram }}" style="flex:0 0 auto;min-height:40px;padding:8px 16px;border:0;border-radius:10px;font-weight:800;font-size:0.74rem;background:#38bdf8;color:#062032;cursor:pointer;transition:transform .18s ease" style-hover="transform:translateY(-1px)">Conhecer modalidade</button>
             </div>
           </sc-for>
         </div>
@@ -329,7 +410,7 @@
           <p style="margin:8px 0 0;color:#94a3b8;font-size:0.765rem;line-height:1.65">Advogados e escritórios podem utilizar a plataforma, participar de pilotos, contribuir como validadores de domínio ou ser contratados para projetos específicos, conforme escopo e formalização. A landing não apresenta a Vertical Legal como rede, marketplace ou programa automático de parceria entre advogados.</p>
         </div>
 
-        <p style="margin:18px 0 0;color:#94a3b8;font-size:0.81rem;line-height:1.65">As modalidades podem apoiar Imóveis, Marketing, Logística &amp; Comex e projetos de Modernização Governada conforme estágio e necessidade. BPO Financeiro e Urban permanecem em ROADMAP. Front Door integra a experiência da plataforma; EIAH Guardian é uma capacidade transversal.</p>
+        <p style="margin:18px 0 0;color:#94a3b8;font-size:0.81rem;line-height:1.65">As modalidades podem apoiar Imóveis, Marketing, Logística &amp; Comex e projetos de Modernização Governada conforme estágio e necessidade. BPO Financeiro e Urban permanecem em ROADMAP. Front Door integra a experiência da plataforma.</p>
       </div>
     </section>
 
@@ -430,28 +511,11 @@
       </div>
     </sc-if>
 
-    <section id="governanca" style="padding:40px 0">
-      <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto">
-        <div style="margin-bottom:20px;max-width:760px">
-          <h2 style="margin:0 0 10px;font-size:clamp(1.26rem, 1.8vw, 1.62rem);letter-spacing:-.02em;font-weight:800">Governança que antecede a ação</h2>
-          <p style="margin:0;color:#94a3b8;font-size:0.828rem;line-height:1.65">Nos fluxos cobertos pela arquitetura atual, contexto, tenant/workspace, policy, autoridade e evidência participam da decisão. Quando uma condição obrigatória não pode ser provada, o comportamento esperado é bloquear — não presumir autorização.</p>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr));gap:18px">
-          <sc-for list="{{ govCards }}" as="g" hint-placeholder-count="5">
-            <div style="padding:22px;border-radius:24px;background:rgba(2,6,23,.52);border:1px solid rgba(30,41,59,.78);transition:transform .2s ease,border-color .2s ease" style-hover="transform:translateY(-4px);border-color:rgba(16,185,129,.32)">
-              <h3 style="margin:0 0 10px;font-size:0.882rem;font-weight:800">{{ g.title }}</h3>
-              <p style="margin:0;color:#94a3b8;line-height:1.6">{{ g.desc }}</p>
-            </div>
-          </sc-for>
-        </div>
-      </div>
-    </section>
-
     <section style="padding:40px 0 60px">
       <div class="dc-wrap" style="width:min(calc(100% - 40px), 1200px);margin:0 auto">
         <div style="padding:44px 30px;text-align:center;background:linear-gradient(180deg, rgba(15,23,42,.98), rgba(2,6,23,.98));border:1px solid rgba(30,41,59,.95);border-radius:32px;box-shadow:0 30px 90px rgba(2,6,23,.5)">
           <h2 style="margin:0;font-size:clamp(1.35rem,1.98vw,1.89rem);font-weight:800">Construa Agentic AI com governança desde o primeiro passo</h2>
-          <p style="margin:14px auto 0;max-width:680px;color:#94a3b8;font-size:0.828rem;line-height:1.6">Estamos preparando os primeiros acessos controlados para organizações que querem aplicar agentes em operações reais. A landing pública já comunica a proposta com marca, posicionamento e CTA prontos.</p>
+          <p style="margin:14px auto 0;max-width:680px;color:#94a3b8;font-size:0.828rem;line-height:1.6">Estamos preparando os primeiros acessos controlados para organizações que querem aplicar agentes em operações reais. Enquanto isso, veja o Front Door em ação ou fale com a equipe para entender qual jornada se aplica ao seu caso.</p>
           <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:28px;justify-content:center">
             <a href="mailto:contato@eiah.ia.br?subject=Solicitar%20demonstra%C3%A7%C3%A3o%20EIAH" style="display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 22px;border-radius:18px;font-weight:800;background:#38bdf8;color:#062032;text-decoration:none;transition:transform .18s ease" style-hover="transform:translateY(-1px)">Solicitar demonstração</a>
             <a href="mailto:contato@eiah.ia.br?subject=Entrar%20na%20lista%20de%20acesso%20EIAH" style="display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 22px;border-radius:18px;font-weight:800;background:rgba(15,23,42,.55);color:#e2e8f0;border:1px solid rgba(148,163,184,.24);text-decoration:none;transition:transform .18s ease" style-hover="transform:translateY(-1px)">Entrar na lista de acesso</a>
@@ -467,7 +531,7 @@
       <div style="display:flex;align-items:center;gap:14px">
         <img src="eiah-symbol.svg" alt="Avatar oficial EIAH" style="width:42px;height:42px;border-radius:12px" />
         <div>
-          <strong style="display:block">© EIAH</strong>
+          <strong style="display:block">© 2026 EIAH</strong>
           <span style="display:block;color:#94a3b8;margin-top:4px">Ambiente institucional — capacidades públicas sujeitas ao status indicado.</span>
         </div>
       </div>
@@ -482,34 +546,86 @@
 
 </x-dc>
 <script type="text/x-dc" data-dc-script>
-const TRUST_POINTS = [
-  { title: "Autoridade explícita", desc: "Nos fluxos governados cobertos, escopo, tenant/workspace e policies participam da decisão antes de ações sensíveis." },
-  { title: "Evidência verificável", desc: "Artefatos e resultados podem ser persistidos, recarregados e verificados para sustentar revisão e rastreabilidade." },
-  { title: "Falha segura", desc: "Quando contexto, policy ou autoridade obrigatória não podem ser comprovados, a arquitetura privilegia o bloqueio." }
-];
-
-const AGENTIC_PANELS = [
-  { title: "Front Door como entrada governada", desc: "O Front Door organiza intenção e contexto e direciona a experiência para a vertical adequada. A orquestração multi-vertical permanece em evolução e algumas jornadas ainda dependem de superfícies especializadas." },
-  { title: "Autoridade antes da ação", desc: "Agentic AI não equivale a autonomia irrestrita. Nos fluxos cobertos, escopo, policy, revisão humana e evidência delimitam quando uma decisão pode avançar — e quando deve ser bloqueada." }
-];
-
 const ARCH_STEPS = [
-  { index: 1, title: "Front Door organiza", desc: "A entrada conversacional estrutura a intenção, o contexto disponível e o direcionamento inicial da jornada." },
-  { index: 2, title: "Domínio aplica", desc: "A vertical especializada acrescenta regras, fontes e critérios próprios do domínio antes de qualquer decisão sensível." },
-  { index: 3, title: "Plataforma valida", desc: "Escopo, tenant/workspace, capability e policies são verificados conforme o contrato do fluxo; ausência de autoridade não vira permissão implícita." },
-  { index: 4, title: "Humano revisa", desc: "Quando a policy exige autoridade humana, validação técnica ou readiness não substituem a decisão do responsável." },
-  { index: 5, title: "Evidência registra", desc: "O resultado pode ser vinculado a contexto, versão, responsável, integridade e artefatos para revisão posterior." }
+  { index: 1, title: "Front Door organiza", desc: "Estrutura a intenção e o contexto e direciona à vertical adequada." },
+  { index: 2, title: "Domínio aplica", desc: "Acrescenta regras e critérios próprios antes de qualquer decisão sensível." },
+  { index: 3, title: "Plataforma valida", desc: "Escopo, tenant/workspace e policies são resolvidos no servidor; sem autoridade comprovada, a ação é bloqueada (fail-closed)." },
+  { index: 4, title: "Humano revisa", desc: "Validação técnica ou proposta da IA não viram autorização; quando a policy exige, decide a pessoa responsável." },
+  { index: 5, title: "Evidência registra", desc: "Contexto, versão, responsável e integridade ficam vinculados ao resultado, para auditoria." }
 ];
 
 const VERTICALS = [
-  { title: "Imóveis", desc: "Jornada imobiliária em piloto controlado, com gates e bloqueios seguros em capacidades sensíveis. Explore as demos da Operação EIAH e do Site com IA do Cliente.", pill: "PILOTO", pillBg: "rgba(45,212,191,.92)", pillFg: "#022c22", href: "/imob/", cta: "Ver catálogo e demos" },
-  { title: "Marketing + Radar", desc: "O Marketing GPS já estrutura ICP, posicionamento, canais, cadências, assets, KPIs, qualificação e riscos. O Radar EIAH está em evolução experimental para qualificar sinais com origem, contexto e escopo governado; não representa monitoramento ou publicação autônoma em produção.", pill: "PREVIEW · RADAR EXP.", pillBg: "rgba(129,140,248,.92)", pillFg: "#020617" },
-  { title: "EIAH LEGAL", desc: "Em validação para análise documental preliminar com apoio do especialista J_360. Os resultados exigem validação jurídica humana antes do uso e não substituem parecer profissional.", pill: "PREVIEW", pillBg: "rgba(56,189,248,.92)", pillFg: "#020617" },
+  { title: "Imóveis", desc: "Jornada imobiliária em piloto controlado, com gates e bloqueios seguros em capacidades sensíveis. Explore as demos da Operação EIAH e do Site com IA do Cliente, que usam dados fictícios.", pill: "PILOTO", pillBg: "rgba(45,212,191,.92)", pillFg: "#022c22",
+    images: [
+      { src: "/imob/assets/eiah-imoveis-conceito.webp", w: 1536, h: 1024, alt: "Imagem conceitual da Operação EIAH, para equipes imobiliárias", caption: "Operação EIAH", href: "/imob/operacao-eiah/" },
+      { src: "/imob/assets/site-ia-vista-mar-balneario.webp", w: 1024, h: 572, alt: "Vista do mar em cidade de praia no Site com IA do Cliente", caption: "Site com IA do Cliente", href: "/imob/ia-cliente/" },
+      { src: "/imob/assets/previa02-abertura.webp", w: 1024, h: 572, alt: "Página de abertura de um site de imobiliária que pode ser personalizado com marca, imóveis e contatos", caption: "Personalizar meu site", href: "/imob/ia-cliente/personalizar/" }
+    ],
+    highlights: [
+      { label: "Coleta guiada de imóveis com sessão durável: cadastro por etapas, revisão e retomada da coleta; o salvamento no CRM só é encaminhado após a sua confirmação", pill: "EM VALIDAÇÃO", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917" },
+      { label: "Atendimento pelo WhatsApp Business", pill: "EM INTEGRAÇÃO", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917" }
+    ] },
+  { title: "Marketing + Radar", desc: "O Marketing GPS já estrutura ICP, posicionamento, canais, cadências, assets, KPIs, qualificação e riscos. O Radar EIAH, sub-produto desta vertical, segue em evolução experimental: a jornada de material informado, análise e recomendação, com avaliação humana, está em demonstração, e a detecção automática de sinais é proposta, sem coletor ativo. Não representa monitoramento nem publicação autônoma em produção.", pill: "PREVIEW · RADAR EXP.", pillBg: "rgba(129,140,248,.92)", pillFg: "#020617",
+    images: [
+      { src: "/radar.webp", w: 400, h: 400, pos: "center 20%", alt: "Agente Radar, robô branco com detalhes azuis segurando um radar holográfico com sinais e cartões de documento, folha, lâmpada e pessoas, sobre uma cidade à noite", caption: "Radar", badge: "EM ESTUDO", href: "#simulador", simId: "marketing" }
+    ],
+    highlights: [
+      { label: "Radar de Marketing: sub-produto da vertical, ainda em especificação; sem coleta automática de sinais", pill: "EM ESTUDO", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917" }
+    ] },
+  { title: "EIAH LEGAL", desc: "Em validação para análise documental preliminar com apoio do especialista J_360. Os resultados exigem validação jurídica humana antes do uso e não substituem parecer profissional.", pill: "PREVIEW", pillBg: "rgba(56,189,248,.92)", pillFg: "#020617", href: "/legal/", cta: "Advogados e especialistas: conhecer a proposta" },
   { title: "BPO Financeiro", desc: "Vertical futura em estudo. A evolução interna de billing e evidências não equivale a um BPO financeiro público; cobrança, ajustes e pagamentos operacionais não estão disponíveis nesta landing.", pill: "ROADMAP", pillBg: "rgba(148,163,184,.88)", pillFg: "#020617" },
-  { title: "Logística & Comex · Pré-DUIMP", desc: "Pré-DUIMP Governada em validação shadow, com contratos versionados, isolamento por tenant/workspace, policies fail-closed, casos governados e rastreabilidade. O fluxo permanece sem transmissão externa ao Siscomex ou Portal Único neste estágio.", pill: "SHADOW", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917" },
+  { title: "Logística & Comex", desc: "Pré-DUIMP Governada em validação shadow, com contratos versionados, isolamento por tenant/workspace, policies fail-closed, casos governados e rastreabilidade. O fluxo permanece sem transmissão externa ao Siscomex ou Portal Único neste estágio.", pill: "SHADOW", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917",
+    href: "/oraculo/", cta: "Oráculo SC: conhecer a apresentação e participar",
+    images: [
+      { src: "/pre-duimp.webp", w: 400, h: 400, pos: "center 22%", alt: "Agente Pré-DUIMP, robô branco com detalhes verdes segurando uma lista de verificação de documentos", caption: "Pré-DUIMP", badge: "EM VALIDAÇÃO", href: "#simulador", simId: "logistica" },
+      { src: "/agente-sc.webp", w: 400, h: 400, pos: "center 22%", alt: "Agente Oráculo SC, robô branco com detalhes dourados segurando uma esfera de cristal e documentos", caption: "Oráculo SC", badge: "EM VALIDAÇÃO", href: "/oraculo/" }
+    ], },
   { title: "Modernização Governada", desc: "Em discovery para diagnosticar sistemas existentes, mapear dependências, riscos e regras de negócio e estruturar caminhos seguros de modernização, integração ou migração. Recomendações e planos permanecem sujeitos à validação humana.", pill: "DISCOVERY", pillBg: "rgba(250,204,21,.92)", pillFg: "#1c1917" },
-  { title: "Urban", desc: "Vertical futura em estudo. Não há serviço público operacional disponível neste estágio.", pill: "ROADMAP", pillBg: "rgba(148,163,184,.88)", pillFg: "#020617" }
+  { title: "Urban", desc: "Vertical futura em estudo para o atendimento público municipal. A proposta é um ponto de entrada que entende o pedido do cidadão, confirma o município, decide se responde, consulta uma fonte oficial ou encaminha a um servidor, e registra um recibo da orientação sem expor dados pessoais. Pensada para saúde, resíduos e orla, e demandas urbanas. O município define serviços, fontes e regras. Nada é executado em sistemas municipais. Não há serviço público operacional disponível neste estágio.", pill: "ROADMAP", pillBg: "rgba(148,163,184,.88)", pillFg: "#020617",
+    images: [
+      { src: "/urban.webp", w: 400, h: 400, pos: "center 22%", alt: "Agente Urban, robô branco com detalhes azul-petróleo segurando um painel com prédio público, marcador de mapa e sinal de verificação, em frente a uma cidade costeira desfocada", caption: "Urban", badge: "ROADMAP", badgeBg: "rgba(148,163,184,.95)", href: "#simulador", simId: "urban" }
+    ] }
 ];
+
+const VERTICAL_EXAMPLES = {
+  "Marketing + Radar": { title: "Na prática: sinal analisado, decisão da equipe", proposes: "organiza o material informado, aponta o que merece atenção e recomenda o próximo passo, com as evidências.", authorizes: "a equipe de marketing avalia e decide; nada é coletado nem publicado automaticamente.", simId: "marketing" },
+  "Urban": { title: "Na prática: orientação ao cidadão com fonte e encaminhamento", proposes: "entende a pergunta, identifica o município e sugere a orientação com os próximos passos.", authorizes: "o município define serviços, fontes e regras; se a fonte oficial não cobre o caso, a decisão vai para um servidor. Nada é executado em sistemas municipais.", simId: "urban" },
+  "Imóveis": { title: "Na prática: cadastro de imóveis com confirmação", proposes: "interpreta a descrição do imóvel, pergunta o que falta e monta o cadastro por etapas, podendo retomar a coleta depois.", authorizes: "o corretor revisa e confirma; só então o salvamento é encaminhado ao CRM. Esta coleta guiada está em validação.", simId: "imobcadastro" },
+  "EIAH LEGAL": { title: "Na prática: triagem documental com revisão jurídica", proposes: "organiza pontos de atenção, riscos e lacunas de um documento.", authorizes: "o advogado ou responsável jurídico valida; a plataforma não emite conclusão nem parecer profissional.", simId: "legal" },
+  "Logística & Comex": { title: "Na prática: caso governado, sem transmissão externa", proposes: "estrutura o caso, classifica a preparação e aponta bloqueios.", authorizes: "prontidão não vira autorização; a revisão humana decide e nada é transmitido ao Siscomex ou ao Portal Único.", simId: "logistica" }
+};
+
+VERTICALS.push({ title: "EIAH Guardian", desc: "Em preview, reúne padrões de policy, bloqueio seguro, evidência, integridade e auditoria já materializados em diferentes partes do Core. A cobertura não deve ser interpretada como sistêmica ou irrestrita; ações críticas permanecem sujeitas às regras e à autoridade aplicável ao fluxo.", pill: "PREVIEW", pillBg: "rgba(56,189,248,.92)", pillFg: "#020617" });
+
+const PRODUCT_IMAGES = {
+  news: { caption: "EIAH News", file: "eiah-news.webp", vertical: "Marketing + Radar", badge: "DEMO" },
+  marketing: { caption: "Radar EIAH", file: "radar-eiah.webp", vertical: "Marketing + Radar", badge: "EM ESTUDO", replaces: "Radar" },
+  marketscan: { caption: "MarketScan", file: "marketscan.webp", vertical: "Marketing + Radar", badge: "DEMO" },
+  radarportos: { caption: "Radar PD&I Portos", file: "radar-pdi-portos.webp", vertical: "Logística & Comex", badge: "DEMO" },
+  logistica: { caption: "Radar Pré-DUIMP", file: "radar-pre-duimp.webp", vertical: "Logística & Comex", badge: "EM VALIDAÇÃO", replaces: "Pré-DUIMP" },
+  oraculo: { caption: "Oráculo SC", file: "oraculo-sc.webp", vertical: "Logística & Comex", badge: "EM VALIDAÇÃO", replaces: "Oráculo SC", href: "/oraculo/" },
+  imob: { caption: "EIAH Imóveis", file: "eiah-imoveis.webp", vertical: "Imóveis", badge: "PILOTO" },
+  legal: { caption: "EIAH Legal", file: "eiah-legal.webp", vertical: "EIAH LEGAL", badge: "PREVIEW", href: "/legal/" },
+  coordinator: { caption: "EIAH Coordinator", file: "eiah-coordinator.webp", vertical: "Front Door", badge: "DEMO" },
+  guardian: { caption: "EIAH Guardian", file: "eiah-guardian.webp", vertical: "EIAH Guardian", badge: "PREVIEW" }
+};
+
+function productImage(id) {
+  const product = PRODUCT_IMAGES[id];
+  return product ? { ...product, src: "/imagens/produtos/" + product.file, simId: id, w: 570, h: 345,
+    alt: product.caption + " — ilustração institucional da jornada demonstrativa", official: true,
+    href: product.href || "#simulador", complementaryDemo: !!product.href } : null;
+}
+
+Object.entries(PRODUCT_IMAGES).forEach(([id, product]) => {
+  const vertical = VERTICALS.find((v) => v.title === product.vertical);
+  if (!vertical) return; // Coordinator belongs to the existing Front Door introduction.
+  const images = vertical.images || [];
+  const existing = product.replaces && images.findIndex((im) => im.caption === product.replaces);
+  if (typeof existing === "number" && existing >= 0) images[existing] = productImage(id);
+  else images.push(productImage(id));
+  vertical.images = images;
+});
 
 const PARTNER_MODES = [
   {
@@ -618,15 +734,6 @@ const PARTNER_MODES = [
   }
 ];
 
-const GOV_CARDS = [
-  { title: "Escopo e isolamento", desc: "Tenant e workspace fazem parte da decisão nos fluxos cobertos, reduzindo risco de cruzamento indevido entre ambientes, equipes e operações." },
-  { title: "Autoridade server-side", desc: "Capability, instalação e policies são resolvidas no backend; a interface ou o payload não devem fabricar autorização." },
-  { title: "Fail-closed", desc: "Ausência de contexto, policy ou autoridade obrigatória resulta em bloqueio seguro, em vez de sucesso permissivo." },
-  { title: "Evidência e integridade", desc: "Fluxos governados podem persistir artefatos, recarregá-los e verificar integridade por digest antes de validações posteriores." },
-  { title: "Validação não é autorização", desc: "Uma checagem técnica aprovada, readiness ou proposta da IA não se convertem automaticamente em autorização operacional." },
-  { title: "Revisão humana", desc: "Quando exigida pela policy, a decisão do responsável permanece separada da recomendação, preparação ou validação produzida pela IA." }
-];
-
 const SCENARIO_DATA = {
   frontdoor: {
     id: "frontdoor", label: "Front Door", optionLabel: "Front Door · PLATAFORMA", status: "PLATAFORMA",
@@ -648,6 +755,28 @@ const SCENARIO_DATA = {
       ["IMOB","Organiza imóvel, lead, visita e pendências da oportunidade."],
       ["Revisão humana","Marca decisões que exigem validação do corretor responsável."],
       ["Comprovante","Registra recomendação, contexto e próximos passos."]
+    ] }
+  },
+  imobcadastro: {
+    id: "imobcadastro", label: "Imóveis · Cadastro guiado", optionLabel: "Imóveis · Cadastro guiado · EM VALIDAÇÃO", status: "EM VALIDAÇÃO",
+    runtime: { tenant: "imobiliaria-demo.eiah", workspace: "cadastro-imob", scope: "descrição → coleta por etapas → confirmação → CRM", stages: [
+      ["Entrada","Recebe a descrição do imóvel em linguagem natural, sem exigir formato específico."],
+      ["Interpretação","A IA propõe os campos do cadastro; identificadores e valores que não foram informados não são inventados."],
+      ["Coleta por etapas","Pergunta o que falta, uma etapa por vez, e mantém uma sessão durável para retomar a coleta depois."],
+      ["Revisão e confirmação","Mostra o cadastro proposto para o corretor revisar, corrigir e confirmar antes de qualquer salvamento."],
+      ["Encaminhamento ao CRM","Somente após a confirmação, o salvamento é encaminhado ao CRM; nesta página nada é enviado."],
+      ["Comprovante","Registra um resumo demonstrativo do que foi proposto, confirmado e encaminhado."]
+    ] }
+  },
+  urban: {
+    id: "urban", label: "Urban · Atendimento ao cidadão", optionLabel: "Urban · Atendimento ao cidadão · ROADMAP", status: "ROADMAP",
+    runtime: { tenant: "municipio-demo.eiah", workspace: "atendimento-urban", scope: "pergunta → município → rota → orientação", stages: [
+      ["Entrada","Recebe a pergunta do cidadão em linguagem natural."],
+      ["Município","Confirma o município antes de consultar qualquer base; sem município, pergunta."],
+      ["Rota","Decide entre responder, consultar fonte oficial ou encaminhar."],
+      ["Fonte oficial","Representa a consulta a uma fonte pública citada na resposta; sem fonte, não responde e orienta o canal humano (fail-closed)."],
+      ["Revisão humana","Encaminha a um servidor quando o caso foge do que a fonte cobre ou envolve risco alto."],
+      ["Comprovante","Registra município, rota, fonte e decisão, sem dados pessoais."]
     ] }
   },
   marketing: {
@@ -707,6 +836,66 @@ const SCENARIO_DATA = {
       ["Revisão","Mantém validação técnica separada de autorização humana quando exigida."],
       ["Comprovante","Registra o estado demonstrativo e as lacunas encontradas."]
     ] }
+  },
+  news: {
+    id: "news", label: "EIAH News", optionLabel: "EIAH News · DEMO", status: "DEMO",
+    runtime: { tenant: "editorial-demo.eiah", workspace: "news-demo", scope: "fontes fictícias → revisão editorial → aprovação demonstrativa", stages: [
+      ["Curadoria de fontes", "Organiza fontes fictícias e separa fatos, propostas e normas vigentes; não realiza consultas externas."],
+      ["Redação editorial", "Estrutura uma pauta informativa demonstrativa, evitando notícias meramente promocionais."],
+      ["Validação de evidências", "Representa a conferência de origem, atualidade e sustentação das informações; lacunas permanecem explícitas."],
+      ["Revisão editorial", "Revisa clareza e distingue o que é fato, proposta ou norma vigente."],
+      ["Aprovação humana", "Representa a decisão editorial humana; esta etapa estática não concede aprovação real."],
+      ["Publicação exclusivamente demonstrativa", "Exibe apenas a proposta de publicação; nenhum site ou rede social recebe conteúdo."],
+      ["Comprovante demonstrativo", "Resume fontes fictícias, revisão e limites, sem comprovar publicação ou execução real."]
+    ] }
+  },
+  radarportos: {
+    id: "radarportos", label: "Radar PD&I Portos", optionLabel: "Radar PD&I Portos · DEMO", status: "DEMO",
+    runtime: { tenant: "empresa-portuaria-demo.eiah", workspace: "pdi-portos-demo", scope: "perfil → oportunidades fictícias → avaliação humana", stages: [
+      ["Perfil empresarial e ramo de atividade", "Organiza um perfil empresarial fictício e seu contexto portuário."],
+      ["Monitoramento demonstrativo de oportunidades", "Ilustra editais, chamadas públicas e oportunidades tecnológicas de pesquisa, desenvolvimento e inovação portuária; não consulta fontes reais."],
+      ["Análise contextual", "Relaciona as oportunidades fictícias ao perfil e ao ramo informado."],
+      ["Classificação de relevância", "Explica critérios demonstrativos de aderência, sem garantir elegibilidade."],
+      ["Validação de fontes, datas e requisitos", "Representa a conferência das referências, prazos e requisitos; informação não confirmada permanece pendente."],
+      ["Proposta de notificação para avaliação humana", "Prepara uma proposta para decisão humana; nenhuma notificação é enviada."],
+      ["Comprovante demonstrativo", "Resume contexto, critérios e pendências sem registrar monitoramento operacional."]
+    ] }
+  },
+  marketscan: {
+    id: "marketscan", label: "MarketScan", optionLabel: "MarketScan · DEMO", status: "DEMO",
+    runtime: { tenant: "empresa-comercial-demo.eiah", workspace: "marketscan-demo", scope: "objetivo → oportunidades fictícias → revisão humana", stages: [
+      ["Objetivo comercial", "Organiza o objetivo e os limites de uma pesquisa comercial fictícia."],
+      ["Pesquisa demonstrativa", "Representa fontes e critérios de pesquisa, sem buscas externas ou coleta real de dados."],
+      ["Prospecção de empresas", "Ilustra perfis empresariais fictícios, sem contatar empresas ou pessoas."],
+      ["Qualificação de oportunidades", "Relaciona aderência, evidências fictícias e incertezas para avaliação."],
+      ["Revisão humana", "Mantém a decisão comercial com o responsável humano; não autoriza contatos."],
+      ["Relatório demonstrativo", "Apresenta uma síntese fictícia de oportunidades e lacunas, sem execução comercial."],
+      ["Comprovante", "Registra apenas o contexto e os limites da demonstração."]
+    ] }
+  },
+  coordinator: {
+    id: "coordinator", label: "EIAH Coordinator", optionLabel: "EIAH Coordinator · DEMO", status: "DEMO",
+    runtime: { tenant: "coordenacao-demo.eiah", workspace: "front-door-demo", scope: "canal e remetente → intenção → escopo e autoridade", stages: [
+      ["Recepção", "Distingue canal, remetente e mensagem fictícia; receber uma mensagem não concede autoridade."],
+      ["Interpretação da intenção", "Representa a intenção declarada sem confundi-la com permissão para executar."],
+      ["Escopo e autoridade", "Organiza tenant, workspace e limites aplicáveis, sem inventar autorizações."],
+      ["Direcionamento ao produto ou agente especializado", "Ilustra o encaminhamento contextual; não aciona agentes, providers, WhatsApp, Gmail, LinkedIn ou Slack reais."],
+      ["Acompanhamento", "Apresenta etapas e pendências demonstrativas dentro do mesmo contexto."],
+      ["Revisão humana", "Representa a decisão do responsável; nenhuma aprovação efetiva é concedida nesta página."],
+      ["Comprovante demonstrativo", "Resume intenção, escopo, limites e revisão sem registrar execução operacional."]
+    ] }
+  },
+  oraculo: {
+    id: "oraculo", label: "Oráculo SC", optionLabel: "Oráculo SC · DEMO", status: "DEMO",
+    runtime: { tenant: "logistica-demo.eiah", workspace: "oraculo-shadow-demo", scope: "documentos fictícios → evidências → decisão humana sem transmissão", stages: [
+      ["Entrada documental fictícia", "Organiza documentos fictícios, sem receber documentos pessoais ou confidenciais."],
+      ["Contexto e escopo", "Representa o isolamento do caso e os limites operacionais da logística e do Pré-DUIMP SHADOW."],
+      ["Conferência de informações", "Relaciona campos e referências fictícias sem presumir conformidade comprovada."],
+      ["Identificação de divergências", "Aponta inconsistências demonstrativas para conferência do responsável."],
+      ["Validação de evidências", "Distingue informação sustentada de lacunas; prontidão não equivale a autorização."],
+      ["Revisão e decisão humana", "Representa a revisão humana sem autorizar operação aduaneira ou transmissão externa."],
+      ["Comprovante demonstrativo", "Resume o caso fictício; não transmite dados ao Siscomex ou Portal Único."]
+    ] }
   }
 };
 
@@ -748,6 +937,7 @@ class Component extends DCLogic {
     activeId: "frontdoor",
     stageIndex: -1,
     partnerProgramOpen: false,
+    menuOpen: false,
     selectedPartnerMode: "Ecossistema de Colaboração EIAH",
     selectedPartnerMailto: "mailto:contato@eiah.ia.br?subject=Ecossistema%20de%20Colabora%C3%A7%C3%A3o%20EIAH",
     selectedPartnerWhatsapp: "https://wa.me/5547999674434?text=Ol%C3%A1!%20Tenho%20interesse%20em%20conhecer%20o%20ecossistema%20de%20colabora%C3%A7%C3%A3o%20da%20EIAH.",
@@ -756,6 +946,8 @@ class Component extends DCLogic {
 
   componentDidMount() {
     this.resetFrontDoor();
+    this.onKey = (e) => { if (e.key === "Escape" && this.state.menuOpen) this.setState({ menuOpen: false }); };
+    document.addEventListener("keydown", this.onKey);
   }
 
   componentDidUpdate() {
@@ -765,6 +957,8 @@ class Component extends DCLogic {
   clearTimer() {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = null;
+    (this.navigationTimers || []).forEach((timer) => window.clearTimeout(timer));
+    this.navigationTimers = [];
   }
 
   makeMessage(role, title, paragraphs, receipt) {
@@ -776,11 +970,14 @@ class Component extends DCLogic {
         time: nowTime(),
         align: role === "user" ? "flex-end" : "flex-start",
         flexDir: role === "user" ? "row-reverse" : "row",
-        avatarLetter: role === "agent" ? "E" : "V",
-        avatarBg: role === "user" ? "#0f4c43" : "#0c3154",
-        avatarBorder: role === "user" ? "rgba(45,212,191,.48)" : "rgba(56,189,248,.5)",
-        bubbleBg: role === "user" ? "#0a3938" : "#0a213d",
-        bubbleBorder: role === "user" ? "rgba(45,212,191,.38)" : "rgba(96,165,250,.25)",
+        avatarLetter: role === "agent" ? "R" : "V",
+        author: role === "agent" ? "Recepção EIAH" : "Você",
+        isAgent: role === "agent",
+        isUser: role !== "agent",
+        avatarBg: role === "user" ? "#14532d" : "#14301f",
+        avatarBorder: role === "user" ? "rgba(74,222,128,.5)" : "rgba(34,197,94,.5)",
+        bubbleBg: role === "user" ? "#0f2e22" : "#12201a",
+        bubbleBorder: role === "user" ? "rgba(74,222,128,.38)" : "rgba(34,197,94,.28)",
         bubbleRadius: role === "user" ? "14px 4px 14px 14px" : "4px 14px 14px 14px"
       }]
     }));
@@ -789,7 +986,7 @@ class Component extends DCLogic {
   resetFrontDoor() {
     this.clearTimer();
     this.setState((s) => ({ messages: [], msgSeq: 0, running: false, percent: 0, statusLabel: "Pronto", indicatorIndex: -1, indicatorDone: false, waiting: false, activeId: s.selectedId, stageIndex: -1 }));
-    this.makeMessage("agent", "Olá, eu sou o EIAH", ["Escolha uma jornada demonstrativa, descreva uma necessidade e clique em Executar.", "Durante a demonstração, vou representar contexto, controles e etapas compatíveis com o estágio público da capacidade selecionada."]);
+    this.makeMessage("agent", "Olá, eu sou a Recepção da EIAH", ["Escolha uma jornada demonstrativa, descreva uma necessidade e clique em Executar.", "Durante a demonstração, vou representar contexto, controles e etapas compatíveis com o estágio público da capacidade selecionada."]);
   }
 
   finish(scenario) {
@@ -826,6 +1023,21 @@ class Component extends DCLogic {
     this.timer = window.setTimeout(advance, 1200);
   }
 
+  openSimulator(id) {
+    this.clearTimer();
+    this.setState({ selectedId: id, need: "" });
+    this.resetFrontDoor();
+    const goToSimulator = (behavior) => {
+      const el = document.getElementById("simulador");
+      if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior });
+    };
+    this.navigationTimers = [window.setTimeout(() => {
+      goToSimulator("smooth");
+      const sel = document.getElementById("scenarioSelect");
+      if (sel) sel.focus({ preventScroll: true });
+    }, 120), window.setTimeout(() => goToSimulator("auto"), 900)];
+  }
+
   renderVals() {
     const scenarios = Object.values(SCENARIO_DATA).map((s) => ({ id: s.id, label: s.label, optionLabel: s.optionLabel || s.label, status: s.status }));
     const indicators = UI.indicators.map((label, i) => {
@@ -841,27 +1053,39 @@ class Component extends DCLogic {
     });
 
     const activeScenario = SCENARIO_DATA[this.state.activeId] || SCENARIO_DATA.imob;
+    const simulatorImage = productImage(activeScenario.id);
     const pipelineStages = (activeScenario.runtime.stages || []).map((stage, i) => {
       const done = i < this.state.stageIndex;
       const active = i === this.state.stageIndex && this.state.running;
       return {
         title: stage[0],
         desc: stage[1],
-        dotBg: done ? "#10b981" : active ? "#38bdf8" : "transparent",
-        dotBorder: done ? "#10b981" : active ? "#38bdf8" : "rgba(148,163,184,.4)",
+        dotBg: done ? "#22c55e" : active ? "#4ade80" : "transparent",
+        dotBorder: done ? "#22c55e" : active ? "#4ade80" : "rgba(148,163,184,.4)",
         titleColor: done || active ? "#f8fafc" : "#94a3b8",
-        lineColor: done ? "#10b981" : "rgba(148,163,184,.25)"
+        lineColor: done ? "#22c55e" : "rgba(148,163,184,.25)"
       };
     });
 
     return {
+      activeScenarioId: activeScenario.id,
+      hasSimulatorImage: !!simulatorImage,
+      simulatorImage: simulatorImage || {},
+      openCoordinator: (e) => { e.preventDefault(); this.openSimulator("coordinator"); },
       pipelineLabel: activeScenario.label,
       pipelineStatus: activeScenario.status || "DEMO",
       pipelineStages,
-      trustPoints: TRUST_POINTS,
-      agenticPanels: AGENTIC_PANELS,
       archSteps: ARCH_STEPS,
-      verticals: VERTICALS,
+      menuExpanded: this.state.menuOpen ? "true" : "false",
+      navOpenClass: this.state.menuOpen ? "dc-open" : "",
+      menuIcon: this.state.menuOpen ? "✕" : "☰",
+      menuLabel: this.state.menuOpen ? "Fechar menu" : "Abrir menu",
+      toggleMenu: () => this.setState((st) => ({ menuOpen: !st.menuOpen })),
+      closeMenu: () => this.setState({ menuOpen: false }),
+      verticals: VERTICALS.map((v) => {
+        const ex = VERTICAL_EXAMPLES[v.title];
+        return { highlights: [], images: [], short: v.desc.split(". ")[0].replace(/[.]$/, "") + ".", ...v, images: (v.images || []).map((im) => ({ pos: "center", displayHeight: im.official ? "auto" : "96px", aspectRatio: im.official ? "38 / 23" : "auto", fit: im.official ? "contain" : "cover", badge: "", badgeBg: "rgba(250,204,21,.95)", href: "", soon: false, ...im, open: (e) => { if (im.simId && im.href === "#simulador") { e.preventDefault(); this.openSimulator(im.simId); } }, openDemo: () => this.openSimulator(im.simId) })), hasExample: !!ex, exTitle: ex ? ex.title : "", exProposes: ex ? ex.proposes : "", exAuthorizes: ex ? ex.authorizes : "", openSim: () => { if (ex) this.openSimulator(ex.simId); } };
+      }),
       partnerModes: PARTNER_MODES.map((pm) => ({
         ...pm,
         openProgram: () => this.setState({
@@ -903,7 +1127,6 @@ class Component extends DCLogic {
       selectedContractReceipts: this.state.selectedContractReceipts,
       closePartnerProgram: () => this.setState({ partnerProgramOpen: false }),
       stopPartnerProgramPropagation: (e) => e.stopPropagation(),
-      govCards: GOV_CARDS,
       scenarios,
       selectedId: this.state.selectedId,
       needValue: this.state.need,
@@ -915,7 +1138,7 @@ class Component extends DCLogic {
       messages: this.state.messages,
       waiting: this.state.waiting,
       chatRef: (el) => { this.chatEl = el; },
-      onSelectChange: (e) => this.setState({ selectedId: e.target.value }),
+      onSelectChange: (e) => { this.setState({ selectedId: e.target.value }); this.resetFrontDoor(); },
       onNeedChange: (e) => this.setState({ need: e.target.value }),
       onSubmit: (e) => {
         e.preventDefault();
