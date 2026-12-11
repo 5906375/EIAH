@@ -1371,3 +1371,9 @@ EVIDÊNCIA: `apps/api/src/index.ts:97-103` + `apps/workers/run-worker/src/index.
 | Assunto | Arquivo | O que prova |
 | --- | --- | --- |
 | Reconciliação local e estratégia residual de migrations — INTERNAL | `apps/api/src/services/signalForward/README.md` | Registra a retomada do merge pendente sobre 88c1fff, equivalência estrutural do índice canônico, composição estática da migration residual e preservação dos arquivos canônicos. Distingue cenários A/B preparados de C bloqueado, derivados pendentes, exclusão da UI histórica e lacunas operacionais. Não comprova SQL aplicado, Prisma validate, testes/builds, cobertura CI atual, integração ou autorização operacional. |
+
+## Landing institucional — atualização e validação local (2026-12-11)
+
+| Assunto | Arquivo | O que prova |
+| --- | --- | --- |
+| Apresentação institucional e simulador demonstrativo | `ops/evidence/latest/site-landing-products-2026-12-10/public-summary-2026-12-11.md` | Resumo limitado dos resultados reais do preflight isolado e das validações reutilizadas: 18 arquivos, 16 cards, 12 fotografias da coleção, 14 jornadas acessíveis e aprovação visual humana de 11/12/2026. Distingue verificações executadas de reaproveitamento, registra a exclusão de Legal/Oráculo e as pendências de infraestrutura; não comprova operação real, CI do futuro PR ou autorização de publicação. Core e Gateway preservados. |
