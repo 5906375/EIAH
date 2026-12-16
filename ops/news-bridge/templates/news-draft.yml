@@ -1,0 +1,58 @@
+name: Receber rascunho do Radar no EIAH News
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'exports/preduimp/*.json'
+      - 'exports/portos/*.json'
+      - 'exports/imobiliario/*.json'
+      - 'exports/legal/*.json'
+      - 'bridge/**'
+      - '.github/workflows/news-draft.yml'
+  pull_request:
+    paths:
+      - 'bridge/**'
+      - '.github/workflows/news-draft.yml'
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Arquivo exports/RADAR/AAAA-MM-DD.json (preduimp, portos, imobiliario ou legal)'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: eiah-news-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  validate-bridge:
+    if: github.event.repository.private == true && github.repository == '5906375/EIAH-NEWS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test bridge/bridge.test.mjs bridge/dispatch.test.mjs
+  send-draft:
+    needs: validate-bridge
+    if: github.event_name != 'pull_request' && github.event.repository.private == true && github.repository == '5906375/EIAH-NEWS' && vars.NEWS_TRANSPORT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Transferir JSONs dos radares autorizados
+        env:
+          NEWS_IMPORT_URL: ${{ vars.NEWS_IMPORT_URL }}
+          NEWS_IMPORT_KEY: ${{ secrets.NEWS_IMPORT_KEY }}
+          MANUAL_FILE: ${{ inputs.file }}
+        run: node bridge/dispatch.mjs

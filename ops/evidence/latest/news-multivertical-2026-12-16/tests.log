@@ -1,0 +1,26 @@
+✔ only authenticated POST is accepted; fails closed without secrets (15.396528ms)
+✔ received content is a private draft with no approval, public copy or session (23.805804ms)
+✔ retries and concurrent requests create a single edition and one audit record (4.979295ms)
+✔ replay cannot overwrite owner edits or approved/public content (4.466999ms)
+✔ same exact articles on a later day are not imported again (4.606976ms)
+✔ no update registers receipt without inventing an edition (1.688908ms)
+✔ rejects publication fields, wrong vertical, private links and non-public declarations (13.222755ms)
+✔ audit failure rolls back edition and receipt together (2.601842ms)
+✔ hourly budget and body size apply without exposing credentials (25.37781ms)
+✔ four configured radars create isolated private drafts with their own audit actors (10.837762ms)
+✔ missing radar key and cross-radar payload cannot silently use preduimp scope (1.309098ms)
+✔ public repository cannot read or transmit draft files (102.000368ms)
+✔ other private repository also fails closed before opening a draft (65.991381ms)
+✔ authorized EIAH-NEWS private repository reaches file validation (54.847716ms)
+✔ one push dispatches all four radars without network (402.277181ms)
+✔ mismatched folder and payload prevent every send in the batch (76.879587ms)
+✔ code-only push does not replay old editions or invent a transport receipt (81.543046ms)
+✔ manual path outside known radars is rejected before reading it (54.719558ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 962.275278
