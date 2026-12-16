@@ -1,0 +1,37 @@
+{
+  "status": "parcial",
+  "scope": "standalone editorial receiver and private transport template; no runtime/core changes",
+  "baseline_main": "297d63bf8bd4e8f9868f88875436f7d39cbfe306",
+  "command": [
+    "node",
+    "--test",
+    "ops/news-bridge/bridge.test.mjs",
+    "ops/news-bridge/dispatch.test.mjs"
+  ],
+  "node": "v24.24.0",
+  "exit_code": 0,
+  "tests_passed": 11,
+  "fixture_database": "in-memory SQLite via node:sqlite",
+  "executed_at_utc": "2026-12-15T16:42:42.430809+00:00",
+  "source_sha256": {
+    "ops/news-bridge/.gitignore": "9f6bfc5ba77c90203c223183ff950d0015815caf28c92d27836d152423bfd5f8",
+    "ops/news-bridge/README.md": "b360fbb33b1ed78ba21ca29be541e27090c00ffb54e411c5498ad7a42533f5dd",
+    "ops/news-bridge/bridge.test.mjs": "779503c78d62a12805a528d495e335a15a4f60aad253800c2fb31fb338a8c7f5",
+    "ops/news-bridge/dispatch.mjs": "cc7347961c38ba83116c1d1f882550f5eca2f5219d2d146c472b4bb4e58f23b2",
+    "ops/news-bridge/dispatch.test.mjs": "49572c6438a8c95f399c6ef725e6cc3d22aedb7b05b84d5f1ddc7411b3bc9757",
+    "ops/news-bridge/migration.sql": "51f3cd2fa83a20994ef65bc0b0d496ea9be6ed1e179e6055485bd6166b2a427b",
+    "ops/news-bridge/receiver.mjs": "ae206a84a49618f4d310e23f2c47653dc6f329bdae977f616c77b43a65f34a3e",
+    "ops/news-bridge/schema-base-test.sql": "eaf4223208b19235d094c59c6cd2d4a266493847d9299bd78e76b2e6789324f3",
+    "ops/news-bridge/send-draft.mjs": "cd3e1d6b1f7a33939b4dd4fe21435833fd064cd1070d386c97aadd4f851b58e1",
+    "ops/news-bridge/templates/news-draft.yml": "4f546f002ec7696ae5412ac144de5ad1fdf7c2f406636628ad353301e0b00778"
+  },
+  "not_run": [
+    "full monorepo gates",
+    "remote CI",
+    "Cloudflare deploy",
+    "production D1 migration",
+    "scheduled connector transfer",
+    "email delivery"
+  ],
+  "public_content": "source code, synthetic fixtures and validation only; no real drafts or credentials"
+}

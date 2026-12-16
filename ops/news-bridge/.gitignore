@@ -1,0 +1,5 @@
+# Dados e Secrets ficam fora do repositório público.
+exports/
+.env
+.env.*
+.dev.vars

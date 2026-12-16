@@ -1,0 +1,19 @@
+✔ only authenticated POST is accepted; fails closed without secrets (17.729ms)
+✔ received content is a private draft with no approval, public copy or session (26.091515ms)
+✔ retries and concurrent requests create a single edition and one audit record (4.672211ms)
+✔ replay cannot overwrite owner edits or approved/public content (4.622147ms)
+✔ same exact articles on a later day are not imported again (6.61648ms)
+✔ no update registers receipt without inventing an edition (1.776049ms)
+✔ rejects publication fields, wrong vertical, private links and non-public declarations (8.253444ms)
+✔ audit failure rolls back edition and receipt together (1.766726ms)
+✔ hourly budget and body size apply without exposing credentials (23.194922ms)
+✔ public repository cannot read or transmit draft files (86.395343ms)
+✔ other private repository also fails closed before opening a draft (59.318804ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 284.526556

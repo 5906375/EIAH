@@ -1377,3 +1377,10 @@ EVIDÊNCIA: `apps/api/src/index.ts:97-103` + `apps/workers/run-worker/src/index.
 | Assunto | Arquivo | O que prova |
 | --- | --- | --- |
 | Apresentação institucional e simulador demonstrativo | `ops/evidence/latest/site-landing-products-2026-12-10/public-summary-2026-12-11.md` | Resumo limitado dos resultados reais do preflight isolado e das validações reutilizadas: 18 arquivos, 16 cards, 12 fotografias da coleção, 14 jornadas acessíveis e aprovação visual humana de 11/12/2026. Distingue verificações executadas de reaproveitamento, registra a exclusão de Legal/Oráculo e as pendências de infraestrutura; não comprova operação real, CI do futuro PR ou autorização de publicação. Core e Gateway preservados. |
+
+
+## News — receptor editorial e transporte privado (2026-12-15)
+
+| Assunto | Arquivo | O que prova |
+| --- | --- | --- |
+| Preparação de recebimento de rascunhos e bloqueio de transporte público | `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/README.md`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/validation.json`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/tests.log` | 11 testes locais aprovados com SQLite em memória e Node v24.24.0; identifica fontes por hash e verifica autenticação, rascunho sem aprovação/cópia pública, reenvio/concorrência, preservação de edição revisada, deduplicação exata, no_update, rollback, limites e recusa de repositório público ou privado não autorizado. Não comprova CI remoto, gates integrais, disponibilidade do conector agendado, repositório editorial provisionado, migration D1, deploy ou transferência real. Estado parcial; não altera o runtime operacional nem autoriza publicação de edições. |

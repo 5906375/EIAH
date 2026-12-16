@@ -1,0 +1,36 @@
+name: Receber rascunho do Radar no EIAH News
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'exports/preduimp/*.json'
+  workflow_dispatch:
+    inputs:
+      file:
+        description: 'Arquivo exports/preduimp/AAAA-MM-DD.json para reenviar'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: eiah-news-preduimp
+  cancel-in-progress: false
+jobs:
+  send-draft:
+    if: github.event.repository.private == true && github.repository == '5906375/EIAH-News-Editorial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Transferir somente JSON do Pré-DUIMP
+        env:
+          NEWS_IMPORT_URL: ${{ vars.NEWS_IMPORT_URL }}
+          NEWS_IMPORT_KEY: ${{ secrets.NEWS_IMPORT_KEY }}
+          MANUAL_FILE: ${{ inputs.file }}
+        run: node bridge/dispatch.mjs
