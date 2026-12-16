@@ -51,3 +51,25 @@ test('hourly budget and body size apply without exposing credentials',async()=>{
  const c=client();for(let i=0;i<30;i++)assert.ok((await c.send()).status<300);const r=await c.send();assert.equal(r.status,429);assert.ok(!(await r.text()).includes(key));
  const d=client(),p=payload();p.content.summary='x'.repeat(160000);assert.equal((await d.send(p)).status,413);assert.equal(count(d,'news_editions'),0);
 });
+
+const verticals={preduimp:'Logística & Comex',portos:'Portos & Inovação',imobiliario:'Imobiliário',legal:'Legal'};
+test('four configured radars create isolated private drafts with their own audit actors',async()=>{
+ const c=client();c.env.NEWS_IMPORT_KEYS=JSON.stringify(Object.fromEntries(Object.keys(verticals).map(r=>[r,key])));
+ const ids=new Set();
+ for(const [radar,vertical] of Object.entries(verticals)){
+  const p=payload();p.radar_id=radar;p.external_id=radar+':2026-12-15';p.content.vertical=vertical;
+  const r=await c.send(p,{'X-EIAH-Radar':radar});assert.equal(r.status,201);
+  const receipt=await r.json();ids.add(receipt.edition_id);
+  const row=c.db.prepare('SELECT * FROM news_editions WHERE id=?').get(receipt.edition_id);
+  assert.equal(row.state,'draft');assert.equal(JSON.parse(row.content_json).vertical,vertical);
+  for(const field of ['approval_rev','approved_by','approved_at','approved_targets','public_json','published_at'])assert.equal(row[field],null);
+  assert.equal(c.db.prepare('SELECT actor FROM news_audit WHERE edition_id=?').get(receipt.edition_id).actor,'radar:'+radar);
+  assert.equal((await (await c.send(p,{'X-EIAH-Radar':radar})).json()).duplicate,true);
+ }
+ assert.equal(ids.size,4);assert.equal(count(c,'news_editions'),4);assert.equal(count(c,'news_audit'),4);
+});
+test('missing radar key and cross-radar payload cannot silently use preduimp scope',async()=>{
+ const c=client(),p=payload();p.radar_id='portos';p.external_id='portos:2026-12-15';p.content.vertical=verticals.portos;
+ assert.equal((await c.send(p,{'X-EIAH-Radar':'portos'})).status,503);
+ assert.equal((await c.send(p)).status,400);assert.equal(count(c,'news_editions'),0);
+});
