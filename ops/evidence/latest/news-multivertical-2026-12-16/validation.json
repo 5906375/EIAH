@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-16",
+  "node": "v24.24.0",
+  "tests": 18,
+  "pass": 18,
+  "fail": 0,
+  "exit_code": 0,
+  "scope": "Local SQLite and stubbed dispatcher; no production requests",
+  "files": {
+    "ops/news-bridge/dispatch.mjs": "1b095db96184aa9ff038917fd3e68a99f4e962d88998381e2db19577b11592ca",
+    "ops/news-bridge/receiver.mjs": "ae206a84a49618f4d310e23f2c47653dc6f329bdae977f616c77b43a65f34a3e",
+    "ops/news-bridge/send-draft.mjs": "cd3e1d6b1f7a33939b4dd4fe21435833fd064cd1070d386c97aadd4f851b58e1",
+    "ops/news-bridge/templates/news-draft.yml": "90a8da8a657fe1f3e44a5ca63da56b614a07ef849504b0357db115d3842ab27e",
+    "ops/news-bridge/dispatch.test.mjs": "acf0a3a8fa11b38c0ee8a21d077d209b1e6ebf4ddcc3794b290796f488787e92",
+    "ops/news-bridge/bridge.test.mjs": "30682e701c2fe38deca5c32d4f229ef231466e4a5c41b3360aa9ab205395461e"
+  },
+  "limitations": [
+    "Other three radars not yet confirmed by production receipts",
+    "Cloudflare Secret entries require owner configuration",
+    "Scheduled connector execution not verified",
+    "Full monorepo gates and remote CI not certified"
+  ]
+}
