@@ -14,11 +14,25 @@ else{
  if(/^0+$/.test(base))throw Error('Primeiro commit: execute manualmente selecionando o JSON.');
  files=execFileSync('git',['diff','--name-only','--diff-filter=AM','-z',base,head],{encoding:'utf8'}).split('\0').filter(Boolean);
 }
-files=files.filter(f=>/^exports\/preduimp\/\d{4}-\d{2}-\d{2}\.json$/.test(f));
-if(!files.length||files.length>10)throw Error('Selecione de 1 a 10 arquivos JSON do Pré-DUIMP.');
+const allowed=/^exports\/(preduimp|portos|imobiliario|legal)\/(\d{4}-\d{2}-\d{2})\.json$/;
+if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch'&&!allowed.test(files[0]||''))throw Error('Arquivo manual fora dos radares autorizados.');
+files=files.filter(f=>allowed.test(f));
+if(files.length>10)throw Error('Selecione até 10 arquivos JSON dos radares autorizados.');
+// Mudanças no código executam os testes do workflow, sem reenviar edições antigas.
+if(!files.length)console.log('Nenhum rascunho alterado; transporte não solicitado.');
+// Valide todo o lote antes do primeiro envio, inclusive a correspondência pasta/radar/dia.
+const {validate}=await import('./receiver.mjs');
 for(const file of files){
+ const [,radar,day]=file.match(allowed);
  const p=JSON.parse(readFileSync(file,'utf8'));
- if(p.radar_id!=='preduimp'||p.external_id!=='preduimp:'+file.split('/').at(-1).replace('.json',''))throw Error('Arquivo incompatível com o radar.');
- const script=join(dirname(fileURLToPath(import.meta.url)),'send-draft.mjs');
- execFileSync(process.execPath,[script,file],{stdio:'inherit',env:process.env});
+ if(p.radar_id!==radar||p.external_id!==radar+':'+day)throw Error('Arquivo incompatível com o radar.');
+ validate(p,radar);
 }
+let failures=0;
+for(const file of files){
+ const script=join(dirname(fileURLToPath(import.meta.url)),'send-draft.mjs');
+ console.log(JSON.stringify({file,radar_id:file.split('/')[1]}));
+ try{execFileSync(process.execPath,[script,file],{stdio:'inherit',env:process.env});}
+ catch{failures++;console.error('Recebimento não confirmado para '+file);}
+}
+if(failures)throw Error(failures+' transferência(s) não confirmada(s). Consulte os recibos por arquivo.');
