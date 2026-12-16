@@ -1391,3 +1391,10 @@ EVIDÊNCIA: `apps/api/src/index.ts:97-103` + `apps/workers/run-worker/src/index.
 | Assunto | Arquivo | O que prova |
 | --- | --- | --- |
 | Ajuste ao repositório privado EIAH-NEWS e ativação explícita do transporte | `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/README.md`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/validation.json`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/tests.log` | Confirmação de visibilidade privada por API e 12 testes locais aprovados; inclui validação do destino autorizado, preservando recusa de repositórios públicos e não autorizados. Novos hashes distinguem esta revisão do registro de 15/12. Não prova workflow ativado, Secrets, acesso do conector agendado, migration D1, deploy ou entrega real. Status parcial. |
+
+
+## News — transporte das quatro verticais (2026-12-16)
+
+| Assunto | Arquivo | O que prova |
+| --- | --- | --- |
+| Ampliação delimitada do dispatcher e do template privado | `ops/evidence/latest/news-multivertical-2026-12-16/README.md`, `ops/evidence/latest/news-multivertical-2026-12-16/validation.json`, `ops/evidence/latest/news-multivertical-2026-12-16/tests.log` | 18 testes locais aprovados, com SQLite descartável e transporte simulado. Cobrem as quatro verticais, correspondência pasta/radar/data, criação privada isolada, recusa de escopo ausente e lote incompatível, além da preservação do legado. Não comprova configuração de Secrets, CI remoto integral, execução agendada ou recebimento real das três novas verticais. Status operacional parcial; nenhuma aprovação/publicação automática. |
