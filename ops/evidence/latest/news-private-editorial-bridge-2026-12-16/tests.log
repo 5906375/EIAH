@@ -1,0 +1,20 @@
+✔ only authenticated POST is accepted; fails closed without secrets (21.695868ms)
+✔ received content is a private draft with no approval, public copy or session (34.439069ms)
+✔ retries and concurrent requests create a single edition and one audit record (6.522734ms)
+✔ replay cannot overwrite owner edits or approved/public content (5.431205ms)
+✔ same exact articles on a later day are not imported again (5.260844ms)
+✔ no update registers receipt without inventing an edition (1.683361ms)
+✔ rejects publication fields, wrong vertical, private links and non-public declarations (7.675713ms)
+✔ audit failure rolls back edition and receipt together (1.978426ms)
+✔ hourly budget and body size apply without exposing credentials (21.439049ms)
+✔ public repository cannot read or transmit draft files (92.307451ms)
+✔ other private repository also fails closed before opening a draft (79.774595ms)
+✔ authorized EIAH-NEWS private repository reaches file validation (57.851115ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 362.973585

@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   send-draft:
-    if: github.event.repository.private == true && github.repository == '5906375/EIAH-News-Editorial'
+    if: github.event.repository.private == true && github.repository == '5906375/EIAH-NEWS' && vars.NEWS_TRANSPORT_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {dirname,join} from 'node:path';
 const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
 // Bloqueio antes de ler rascunhos ou disponibilizar credenciais ao remetente.
-if(event.repository?.private!==true||event.repository?.full_name!=='5906375/EIAH-News-Editorial')throw Error('Transporte permitido apenas no repositório editorial privado autorizado.');
+if(event.repository?.private!==true||event.repository?.full_name!=='5906375/EIAH-NEWS')throw Error('Transporte permitido apenas no repositório editorial privado autorizado.');
 let files;
 if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch')files=[process.env.MANUAL_FILE];
 else{

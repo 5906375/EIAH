@@ -1,0 +1,34 @@
+{
+  "status": "parcial",
+  "baseline_candidate": "d4babe83395a54bf42b76635f7f6730340a5e0ad",
+  "change": "Authorize the actual private EIAH-NEWS repository; transport remains disabled until configured",
+  "command": [
+    "node",
+    "--test",
+    "ops/news-bridge/bridge.test.mjs",
+    "ops/news-bridge/dispatch.test.mjs"
+  ],
+  "exit_code": 0,
+  "tests_passed": 12,
+  "executed_at_utc": "2026-12-16T09:11:10.706504+00:00",
+  "source_sha256": {
+    "ops/news-bridge/.gitignore": "9f6bfc5ba77c90203c223183ff950d0015815caf28c92d27836d152423bfd5f8",
+    "ops/news-bridge/README.md": "b7cb7adf82689953b3146df28d948b993f4ab0d320c6186fc9e421610bf86fb1",
+    "ops/news-bridge/bridge.test.mjs": "779503c78d62a12805a528d495e335a15a4f60aad253800c2fb31fb338a8c7f5",
+    "ops/news-bridge/dispatch.mjs": "84b2c5b2954af87a88ad98a88118eef45d1c46da2ed0622e28553b715cb4e176",
+    "ops/news-bridge/dispatch.test.mjs": "d5f8a859b74fe34ffd25649a1d4e293305c5eb44dc341c9d41b77dcdaedd9033",
+    "ops/news-bridge/migration.sql": "51f3cd2fa83a20994ef65bc0b0d496ea9be6ed1e179e6055485bd6166b2a427b",
+    "ops/news-bridge/receiver.mjs": "ae206a84a49618f4d310e23f2c47653dc6f329bdae977f616c77b43a65f34a3e",
+    "ops/news-bridge/schema-base-test.sql": "eaf4223208b19235d094c59c6cd2d4a266493847d9299bd78e76b2e6789324f3",
+    "ops/news-bridge/send-draft.mjs": "cd3e1d6b1f7a33939b4dd4fe21435833fd064cd1070d386c97aadd4f851b58e1",
+    "ops/news-bridge/templates/news-draft.yml": "0013b548e7579d77ed0d25f4ec7f3c223825dd2c48387259f03b617716e5fc05"
+  },
+  "repository_visibility_observed": "private via GitHub API",
+  "not_run": [
+    "production migration",
+    "Cloudflare deployment",
+    "secrets setup",
+    "scheduled connector transfer",
+    "remote workflow delivery"
+  ]
+}

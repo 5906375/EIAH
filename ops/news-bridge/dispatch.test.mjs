@@ -12,3 +12,7 @@ test('public repository cannot read or transmit draft files',()=>{
 test('other private repository also fails closed before opening a draft',()=>{
  const result=run({repository:{private:true,full_name:'example/other'}});assert.notEqual(result.status,0);assert.match(result.stderr,/Transporte permitido apenas/);assert.ok(!result.stderr.includes('ENOENT'));
 });
+
+test('authorized EIAH-NEWS private repository reaches file validation',()=>{
+ const result=run({repository:{private:true,full_name:'5906375/EIAH-NEWS'}});assert.notEqual(result.status,0);assert.ok(!result.stderr.includes('Transporte permitido apenas'));assert.match(result.stderr,/ENOENT/);assert.ok(!result.stderr.includes('ab'.repeat(32)));
+});

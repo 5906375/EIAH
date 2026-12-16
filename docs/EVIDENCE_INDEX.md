@@ -1384,3 +1384,10 @@ EVIDÊNCIA: `apps/api/src/index.ts:97-103` + `apps/workers/run-worker/src/index.
 | Assunto | Arquivo | O que prova |
 | --- | --- | --- |
 | Preparação de recebimento de rascunhos e bloqueio de transporte público | `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/README.md`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/validation.json`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-15/tests.log` | 11 testes locais aprovados com SQLite em memória e Node v24.24.0; identifica fontes por hash e verifica autenticação, rascunho sem aprovação/cópia pública, reenvio/concorrência, preservação de edição revisada, deduplicação exata, no_update, rollback, limites e recusa de repositório público ou privado não autorizado. Não comprova CI remoto, gates integrais, disponibilidade do conector agendado, repositório editorial provisionado, migration D1, deploy ou transferência real. Estado parcial; não altera o runtime operacional nem autoriza publicação de edições. |
+
+
+## News — destino editorial privado confirmado (2026-12-16)
+
+| Assunto | Arquivo | O que prova |
+| --- | --- | --- |
+| Ajuste ao repositório privado EIAH-NEWS e ativação explícita do transporte | `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/README.md`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/validation.json`, `ops/evidence/latest/news-private-editorial-bridge-2026-12-16/tests.log` | Confirmação de visibilidade privada por API e 12 testes locais aprovados; inclui validação do destino autorizado, preservando recusa de repositórios públicos e não autorizados. Novos hashes distinguem esta revisão do registro de 15/12. Não prova workflow ativado, Secrets, acesso do conector agendado, migration D1, deploy ou entrega real. Status parcial. |
