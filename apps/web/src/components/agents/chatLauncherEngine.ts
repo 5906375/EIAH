@@ -2602,7 +2602,11 @@ function buildHelpAssistantPrompt(input: string, hits: EiahHelpQueryHit[]) {
       ? hits
           .map(
             (hit, index) =>
-              `[${index + 1}] ${hit.title} (${hit.sourcePath})\nTrecho: ${hit.snippet}`
+              `[${index + 1}] ${hit.title} (${hit.sourcePath})` +
+              `${hit.docId ? ` [docId=${hit.docId}]` : ""}` +
+              `${hit.track ? ` [track=${hit.track}]` : ""}` +
+              `${hit.status ? ` [status=${hit.status}]` : ""}` +
+              `\nTrecho: ${hit.snippet}`
           )
           .join("\n\n")
       : "Nenhum trecho relevante foi encontrado na base interna do EIAH.";
