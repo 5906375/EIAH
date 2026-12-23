@@ -208,6 +208,32 @@ const PRE_DUIMP_INTEGRITY_CUT5_PROPOSED_CODES = [
   "PRE_DUIMP_REPLAY_REJECTED",
 ] as const;
 
+const PRE_DUIMP_CONFERENCES_BLOCKING_PROPOSED_CODES = [
+  "PRE_DUIMP_DECLARATION_MODE_NOT_ALLOWED",
+  "PRE_DUIMP_INCOTERM_GROUP_MIXED",
+  "PRE_DUIMP_LPCO_PER_ITEM_EXCEEDED",
+  "PRE_DUIMP_LPCO_MODEL_DUPLICATED",
+  "PRE_DUIMP_VALUE_SEPARATOR_SUSPECT",
+  "PRE_DUIMP_VALUE_DIVERGENT",
+  "PRE_DUIMP_RULE_SOURCE_REQUIRED",
+  "PRE_DUIMP_RULE_INPUT_INCOMPLETE",
+] as const;
+
+const PRE_DUIMP_CONFERENCES_REVIEW_PROPOSED_CODES = [
+  "PRE_DUIMP_DECLARATION_MODE_UNKNOWN",
+  "PRE_DUIMP_RULE_DATE_REQUIRED",
+  "PRE_DUIMP_ATTRIBUTE_LOCATION_OUTDATED",
+  "PRE_DUIMP_ATTRIBUTE_LOCATION_NOT_YET_EFFECTIVE",
+  "PRE_DUIMP_ATTRIBUTE_LPCO_MODEL_MISMATCH",
+  "PRE_DUIMP_INCOTERM_UNKNOWN",
+  "PRE_DUIMP_DEADLINE_BEFORE_PUBLICATION",
+  "PRE_DUIMP_DATE_FORMAT_INVALID",
+  "PRE_DUIMP_UF_DIVERGENCE_STATE_SOURCE_REQUIRED",
+  "PRE_DUIMP_UF_FORMAT_INVALID",
+  "PRE_DUIMP_VALUE_AMBIGUOUS_SEPARATOR",
+  "PRE_DUIMP_VALUE_FORMAT_INVALID",
+] as const;
+
 type DefinitionMetadata = Readonly<
   Omit<ReasonCodeDefinition, "code" | "description"> & {
     descriptionPrefix: string;
@@ -526,6 +552,26 @@ export const REASON_CODE_CATALOG = [
     owner: "Logística governance / PRE_DUIMP",
     introducedBy: "PRE_DUIMP-CUT-5",
     evidenceRef: "apps/api/src/types/preDuimpReplayContract.ts",
+  }),
+  ...defineReasonCodes(PRE_DUIMP_CONFERENCES_BLOCKING_PROPOSED_CODES, {
+    domain: "log",
+    severity: "error",
+    category: "validation",
+    descriptionPrefix: "Reason code for a blocking PRE_DUIMP deterministic conference (shadow, read-only)",
+    status: "proposed",
+    owner: "Logística governance / PRE_DUIMP",
+    introducedBy: "PRE_DUIMP-CONFERENCIAS-V1",
+    evidenceRef: "apps/api/src/services/logistica/preDuimpConferences.ts",
+  }),
+  ...defineReasonCodes(PRE_DUIMP_CONFERENCES_REVIEW_PROPOSED_CODES, {
+    domain: "log",
+    severity: "warning",
+    category: "validation",
+    descriptionPrefix: "Reason code for a PRE_DUIMP deterministic conference that needs human review (shadow, read-only)",
+    status: "proposed",
+    owner: "Logística governance / PRE_DUIMP",
+    introducedBy: "PRE_DUIMP-CONFERENCIAS-V1",
+    evidenceRef: "apps/api/src/services/logistica/preDuimpConferences.ts",
   }),
   ...defineReasonCodes(ORACULO_CI1_SIMULATION_CODES, {
     domain: "log",
