@@ -1,8 +1,9 @@
-import type { LogisticaContextAccess } from "@eiah/contracts";
+import type { FrontDoorDiscoveryRequest, LogisticaContextAccess } from "@eiah/contracts";
 // Cliente minimalista com tipos e helpers.
 // Ajuste BASE_URL e a forma de obter token/header do projeto.
 
-import { getSession, subscribeSession } from "@/state/sessionStore";
+import { getSession, subscribeSession, updateSession } from "@/state/sessionStore";
+import { presentationIdentityFromProfile } from "@/state/presentationIdentity";
 import type { ImobPropertyType } from "@/features/imob/propertyTypes";
 import type { ImobPropertyGoal } from "@/features/imob/propertyGoals";
 import type {
@@ -5574,9 +5575,20 @@ export async function apiFrontDoorIntake(
   return http<{ ok: true; data: FrontDoorIntakeResult }>(`/front-door/intake`, { method: "POST", body: JSON.stringify(body), signal });
 }
 
+/** P3.2: descoberta da atividade e dos objetivos. O provider só interpreta (schema fechado); a resposta é composta no engine. */
+export async function apiFrontDoorDiscovery(body: FrontDoorDiscoveryRequest, signal?: AbortSignal) {
+  return http<{ ok: true; data: unknown }>(`/front-door/discovery`, { method: "POST", body: JSON.stringify(body), signal });
+}
+
 export async function apiGetProfile(window: "7d" | "30d" = "7d") {
+  const initial = getSession();
   const qs = new URLSearchParams({ window });
-  return http<ProfileResponse>(`/profile/me?${qs.toString()}`, { method: "GET" });
+  const response = await http<ProfileResponse>(`/profile/me?${qs.toString()}`, { method: "GET" });
+  if (response.ok && response.data) {
+    const identity = presentationIdentityFromProfile(initial, response.data, getSession());
+    if (identity) updateSession({ presentationIdentity: identity });
+  }
+  return response;
 }
 
 export async function apiGetTenantOperationalInsight(window: "7d" | "30d" = "7d") {

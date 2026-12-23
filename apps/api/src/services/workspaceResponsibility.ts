@@ -1,3 +1,4 @@
+import { useMigratedAccessStore } from "./accessPersistence";
 import crypto from "node:crypto";
 import { prismaGlobal } from "@repo/db";
 import { runIdempotentDdl } from "./idempotentDdl";
@@ -273,6 +274,10 @@ async function ensureLegacyAssignmentStore(prisma: any) {
 export async function ensureWorkspaceResponsibilityStore(prisma: any = prismaGlobal) {
   if (!workspaceResponsibilityStoreInitPromise) {
     workspaceResponsibilityStoreInitPromise = (async () => {
+      if (await useMigratedAccessStore(prisma, [
+        "eiah_workspace_roles", "eiah_workspace_memberships",
+        "eiah_workspace_invitations", "eiah_workspace_role_assignments",
+      ])) return;
       await runIdempotentDdl(prisma, `
         CREATE TABLE IF NOT EXISTS eiah_workspace_roles (
           tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

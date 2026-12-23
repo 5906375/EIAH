@@ -12,6 +12,7 @@ import SelfServiceIndexPage from "./pages/self-service";
 import SelfServiceRouter from "./pages/self-service/router";
 import SignupPage from "./pages/signup";
 import ProfilePage from "./pages/profile";
+import { presentationIdentityFromContext } from "./state/presentationIdentity";
 import AccessPage from "./pages/access";
 import { resolveLogisticaLegacyRedirect, type LogisticaLegacyEntry } from "@/features/logistica/legacyCockpitRedirect";
 import { EiahBrandMark } from "./components/brand/EiahBrandMark";
@@ -19,7 +20,7 @@ import {
   getPreDuimpDirectAccessRedirect,
   loadPreDuimpSessionContext,
 } from "./features/logistica/preDuimp";
-import { updateSession, useSession, type ImobAccessGateState } from "./state/sessionStore";
+import { getSession, updateSession, useSession, type ImobAccessGateState } from "./state/sessionStore";
 import { beginSessionContextRequest } from "./state/sessionContextSync";
 import { resolveRouteTargetDomain } from "./state/routeDomain";
 import { ApiError, apiGetSessionContext, apiPostExperienceAudit } from "./lib/api";
@@ -223,6 +224,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
           tenantId: ctx.data.tenantId,
           workspaceId: ctx.data.workspaceId,
           userId: ctx.data.userId ?? undefined,
+          presentationIdentity: presentationIdentityFromContext(ctx.data, getSession().presentationIdentity),
           activeDomain: ctx.data.activeDomain,
           logisticaAccess: ctx.data.capabilities?.logisticaContext ?? null,
           availableDomains: ctx.data.availableDomains,

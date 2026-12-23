@@ -239,6 +239,56 @@
     overflow-wrap: anywhere;
   }
 
+  /* Agent-resolved EIAH guidance reuses reception presentation; vertical/card controls retain their styles. */
+  .front-door-page .eiah-reception-options {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    gap: 6px;
+    align-self: flex-start;
+  }
+
+  .front-door-page .eiah-reception-options > div {
+    gap: 6px;
+  }
+
+  .front-door-page [data-testid="launcher-conversation-surface"] button[data-eiah-conversation-option="true"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 5px 12px;
+    border: 1px solid rgb(255 255 255 / 0.13);
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    text-align: left;
+    text-transform: none;
+    letter-spacing: normal;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .front-door-page [data-testid="launcher-conversation-surface"] button[data-eiah-conversation-option="true"]:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .front-door-page [data-testid="launcher-conversation-surface"] button[data-eiah-conversation-option="true"]:active:not(:disabled) {
+    background: rgb(255 255 255 / 0.12);
+  }
+
+  /* Narrow viewports retain touch targets even when the browser reports a fine pointer after a mouse-compatible click. */
+  @media (any-pointer: coarse), (max-width: 640px) {
+    .front-door-page [data-testid="launcher-conversation-surface"] button[data-eiah-conversation-option="true"] {
+      min-height: 44px;
+    }
+  }
+
   /* Perfil controls shared by every native form and command inside Front Door. */
   .front-door-page [data-testid="launcher-conversation-surface"] input:not([type="checkbox"]):not([type="radio"]),
   .front-door-page [data-testid="launcher-conversation-surface"] select,

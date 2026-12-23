@@ -1,4 +1,5 @@
 import { beginSessionContextRequest } from "@/state/sessionContextSync";
+import { presentationIdentityFromContext } from "../state/presentationIdentity";
 import React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -171,6 +172,7 @@ export default function AccessPage() {
     if (currentContext && context?.ok && context.data) {
       updateSession({
         activeDomain: context.data.activeDomain,
+        presentationIdentity: presentationIdentityFromContext(context.data),
         availableDomains: context.data.availableDomains,
         entitlements: context.data.entitlements,
         installedProducts: (context.data.productInstallations ?? []).map((entry) => entry.product),

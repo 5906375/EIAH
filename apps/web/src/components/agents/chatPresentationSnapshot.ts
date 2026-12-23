@@ -2,6 +2,7 @@ import type { VerticalActivationSnapshot } from "@/components/agents/verticalAct
 import type { VerticalApprovalChatSnapshot } from "@/components/agents/verticalApprovalChatEngine";
 import type { VerticalAccessNoticeSnapshot } from "@/components/agents/verticalAccessNoticeEngine";
 import type { FrontDoorBillingSnapshot } from "@/components/agents/frontDoorBillingEngine";
+import type { FrontDoorDiscoverySnapshot } from "@/components/agents/frontDoorDiscoveryEngine";
 import type { ChatVerticalHandoffResult } from "@/lib/api";
 import type { Agent } from "@/lib/api";
 import type { ConversationStage, ProposalDomain } from "@/components/agents/proposalTypes";
@@ -37,6 +38,8 @@ export type MessagePresentationSnapshot = {
   frontDoorAccessCard?: boolean | null;
   /** Cartão de billing antes do pedido de liberação (ADR-011 §2.8); nunca guarda score nem dado de pagamento. */
   frontDoorBilling?: FrontDoorBillingSnapshot | null;
+  /** P3.2: estado estruturado da descoberta (perfil validado, origem da interpretação); nunca texto livre do usuário. */
+  frontDoorDiscovery?: FrontDoorDiscoverySnapshot | null;
   proposalDomain?: ProposalDomain | null;
   conversationStage?: ConversationStage | null;
   routeIntent:

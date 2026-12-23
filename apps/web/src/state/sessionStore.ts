@@ -1,5 +1,6 @@
 import type { LogisticaContextAccess } from "@eiah/contracts";
 import { useSyncExternalStore } from "react";
+import type { PresentationIdentityV1 } from "./presentationIdentity";
 import type { PreDuimpAccessState } from "../features/logistica/preDuimp";
 
 const VITE_ENV = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
@@ -9,6 +10,8 @@ type SessionState = {
   workspaceId: string;
   userId?: string;
   token?: string;
+  /** Presentation-only projection, never loaded from or written to localStorage. */
+  presentationIdentity?: PresentationIdentityV1;
   activeDomain?: "core" | "imob" | "logistica";
   availableDomains?: Array<"core" | "imob" | "logistica">;
   entitlements?: {
@@ -255,6 +258,7 @@ export function updateSession(patch: Partial<SessionState>) {
 
   const identityChanged = (["tenantId", "workspaceId", "userId", "token"] as const)
     .some((key) => Object.prototype.hasOwnProperty.call(patch, key) && patch[key] !== state[key]);
+  if (identityChanged && patch.presentationIdentity === undefined) next.presentationIdentity = undefined;
   // A scope-only change discards old capabilities; a freshly resolved full context can replace them.
   if (identityChanged && patch.logisticaAccess === undefined) {
     next.logisticaAccess = null;

@@ -1,3 +1,4 @@
+import { useMigratedAccessStore } from "../services/accessPersistence";
 import { Router } from "express";
 import { z } from "zod";
 import { prismaGlobal } from "@repo/db";
@@ -29,8 +30,9 @@ let profileStoreInitPromise: Promise<void> | null = null;
 
 async function ensureUserProfileStore() {
   if (!profileStoreInitPromise) {
-    profileStoreInitPromise = prismaGlobal
-      .$executeRawUnsafe(`
+    profileStoreInitPromise = (async () => {
+      if (await useMigratedAccessStore(prismaGlobal, ["eiah_user_profiles"])) return;
+      await prismaGlobal.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS eiah_user_profiles (
           user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
           phone TEXT,
@@ -42,8 +44,8 @@ async function ensureUserProfileStore() {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-      `)
-      .then(() => undefined);
+      `);
+    })();
   }
   return profileStoreInitPromise;
 }

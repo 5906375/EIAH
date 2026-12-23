@@ -64,6 +64,7 @@ import { closeRunQueueConnections } from "@eiah/core/queue/runQueue";
 import { closeTenantPolicyStoreResources } from "@eiah/core/policy/TenantPolicyStore";
 import { closeCriticalKillSwitchRedis } from "@eiah/core/security/killSwitch";
 import { resolveWorkerTopology } from "@eiah/core/queue/workerTopology";
+import { startApiConsumer, resolveApiBindHost } from "./services/apiConsumerBootstrap";
 import { acquireWorkerOwnershipLease } from "@eiah/core/queue/workerOwnershipLease";
 import { setWorkerOwnershipState } from "./services/health";
 import { warnEnabledSecurityRelaxations } from "./services/securityRelaxationFlags";
@@ -180,6 +181,7 @@ if (process.env.NODE_ENV !== "test") {
   warnEnabledSecurityRelaxations(bootstrapLogger);
 
   const workerTopology = resolveWorkerTopology(process.env);
+  const apiBindHost = resolveApiBindHost(process.env.API_BIND_HOST);
   bootstrapLogger.info(
     {
       environmentId: workerTopology.environmentId,
@@ -187,6 +189,7 @@ if (process.env.NODE_ENV !== "test") {
       runQueueConsumerMode: workerTopology.runQueueConsumerMode,
       runAtivoConsumerMode: workerTopology.runAtivoConsumerMode,
       consumes: workerTopology.consumes,
+      apiConsumers: workerTopology.apiConsumers,
     },
     "worker.topology_resolved"
   );
@@ -202,11 +205,11 @@ if (process.env.NODE_ENV !== "test") {
   shutdownCoordinator.installSignalHandlers(process);
   let httpServer: ReturnType<typeof app.listen> | null = null;
 
-  startRunEventOutboxProcessor();
+  startApiConsumer(workerTopology, "runEventsOutbox", startRunEventOutboxProcessor);
   startTenantBillingReconciler();
   startRunArchiveWorker();
   startUploadRetentionWorker();
-  startImobPostRunMutationWorker();
+  startApiConsumer(workerTopology, "imobPostRunMutations", startImobPostRunMutationWorker);
 
   shutdownCoordinator.register({
     name: "http-server",
@@ -322,7 +325,7 @@ if (process.env.NODE_ENV !== "test") {
     process.exit(1);
   });
 
-  httpServer = app.listen(port, () =>
+  httpServer = app.listen({ port: Number(port), host: apiBindHost }, () =>
     bootstrapLogger.info(
       {
         port,

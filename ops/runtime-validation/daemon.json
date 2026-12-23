@@ -1,0 +1,13 @@
+{
+  "data-root": "/var/lib/docker-eiah-runtime-validation",
+  "exec-root": "/run/docker-eiah-runtime-validation",
+  "pidfile": "/run/docker-eiah-runtime-validation.pid",
+  "hosts": [
+    "unix:///run/docker-eiah-runtime-validation.sock"
+  ],
+  "group": "jusall",
+  "bridge": "none",
+  "ip": "127.0.0.1",
+  "containerd-namespace": "eiah-runtime-validation",
+  "containerd-plugins-namespace": "eiah-runtime-validation-plugins"
+}

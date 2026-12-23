@@ -40,6 +40,10 @@ import {
   resolveLauncherRunSummarySnapshot,
   resolveAttachmentIntake,
   resolveLauncherTurnDecision,
+  resolveLauncherReception,
+  resolveLauncherConversationOptions,
+  resolveLauncherConversationOptionFailure,
+  type LauncherReceptionSelection,
   resolveLauncherNavigationDecision,
   enrichLauncherDecisionWithImobRuntimeShadow,
   toMarkdownFromStructuredResponse,
@@ -87,6 +91,7 @@ import {
   findPendingFrontDoorBillingInMessages,
 } from "@/components/agents/frontDoorBillingEngine";
 import { enrichLauncherDecisionWithFrontDoorIntake } from "@/components/agents/frontDoorIntakeEngine";
+import { attachFrontDoorDiscoveryToSnapshot, enrichLauncherDecisionWithFrontDoorDiscovery } from "@/components/agents/frontDoorDiscoveryEngine";
 import {
   cancelOutcomeOfStatus,
   createRunTracking,
@@ -120,6 +125,8 @@ import { useImobFrontDoorForms } from "@/features/imob/structured/useImobFrontDo
 import type { StructuredMessage } from "@/features/imob/structured/types";
 import { extractDocAndRecs, type ExtractedRec } from "@/utils";
 import { getSession, useSession } from "@/state/sessionStore";
+import { launcherThreadKey, launcherHistoryOwner, readLauncherThreadHistory, mergeLauncherReception, type LauncherHistoryOwner } from "./launcherThreadHistory";
+import { useScopedLauncherState } from "./useScopedLauncherState";
 import { isImobSurfaceAvailable } from "@/lib/entitlements";
 import FrontDoorSessionHeader from "./FrontDoorSessionHeader";
 import FrontDoorSidebar from "./FrontDoorSidebar";
@@ -153,6 +160,7 @@ type ChatMessage = {
 type ThreadSnapshot = {
   messages: ChatMessage[];
   runId: string | null;
+  owner?: LauncherHistoryOwner;
   /** Run acompanhada quando a conversa foi guardada: permite retomar o acompanhamento ao recarregar, em vez de abandoná-la em silêncio. */
   tracking?: PersistedRunTracking | null;
 };
@@ -407,6 +415,20 @@ export default function ChatAgentLauncher({
     entryHint?: string | null;
   };
 }) {
+  const session = useSession();
+  const effectiveWorkspaceId = workspaceId ?? session.workspaceId;
+  const legacyThreadKey = useMemo(() => {
+    const tenant = session.tenantId ?? "tenant";
+    const workspace = effectiveWorkspaceId ?? "workspace";
+    const agent = historyScope === "conversation" ? FALLBACK_AGENT.id : activeAgentId ?? FALLBACK_AGENT.id;
+    const topic = typeof launcherContext?.topic === "string" && launcherContext.topic.trim().length > 0
+      ? launcherContext.topic.trim().toLowerCase() : "default";
+    return `eiah:chat:${tenant}:${workspace}:${agent}:${topic}`;
+  }, [session.tenantId, effectiveWorkspaceId, activeAgentId, launcherContext?.topic, historyScope]);
+  const historyOwner = launcherHistoryOwner({ userId: session.userId, tenantId: session.tenantId,
+    workspaceId: effectiveWorkspaceId, authenticated: Boolean(session.token), identity: session.presentationIdentity });
+  const threadKey = useMemo(() => launcherThreadKey(legacyThreadKey, historyOwner),
+    [legacyThreadKey, historyOwner.userId, historyOwner.tenantId, historyOwner.workspaceId]);
   const agents = useMemo(
     () =>
       selfServiceConfigs.map((agent) => ({
@@ -419,13 +441,14 @@ export default function ChatAgentLauncher({
   );
   const [activeAgent, setActiveAgent] = useState(agents[0]);
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useScopedLauncherState<ChatMessage[]>(threadKey, []);
   const [ledger, setLedger] = useState<LedgerEvent[]>(baseLedger());
   const [isStreaming, setIsStreaming] = useState(false);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [runId, setRunId] = useScopedLauncherState<string | null>(threadKey, null);
   const [sseStatus, setSseStatus] = useState<"idle" | "connecting" | "live" | "polling" | "error">("idle");
   const [evidenceEvent, setEvidenceEvent] = useState<RunEvent | null>(null);
-  const [identityShown, setIdentityShown] = useState(false);
+  const [hydratedHistory, setHydratedHistory] = useState<{ key: string; writable: boolean; receptionAllowed: boolean } | null>(null);
+  const [receptionReset, setReceptionReset] = useState<{ key: string; counter: number } | null>(null);
   const [showIdentityDetails] = useState(false);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [showGovernanceReport, setShowGovernanceReport] = useState(false);
@@ -493,7 +516,7 @@ export default function ChatAgentLauncher({
   const runTrackingRef = useRef<RunTracking | null>(null);
   const trackingTimerRef = useRef<number | null>(null);
   const pollFailuresRef = useRef(0);
-  const [trackedRun, setTrackedRun] = useState<PersistedRunTracking | null>(null);
+  const [trackedRun, setTrackedRun] = useScopedLauncherState<PersistedRunTracking | null>(threadKey, null);
   // Cancelamento em fases: idle → sending (tentativa iniciada) → accepted (API aceitou). A confirmação só vem do estado do servidor.
   const [cancelPhase, setCancelPhase] = useState<"idle" | "sending" | "accepted">("idle");
   // Só quem criou a run (credencial conhecida) vê a ação de cancelar; run retomada de criador desconhecido é só acompanhada.
@@ -559,27 +582,14 @@ export default function ChatAgentLauncher({
     },
     []
   );
-  const session = useSession();
   // AUTHZ-IMOB-HANDOFF-001: a superfície do IMOB só existe com a autoridade confirmada pelo Core (handoff somente leitura).
   const imobAuthorityAllowed = useImobAuthority({ session, scope: `${session.tenantId ?? ""}:${session.workspaceId ?? ""}:${session.userId ?? ""}`, messages });
   const showImobSurface = isImobSurfaceAvailable(session) && imobAuthorityAllowed;
-  const effectiveWorkspaceId = workspaceId ?? session.workspaceId;
   const workspaceDisplayLabel = session.branding?.workspaceLabel?.trim() || effectiveWorkspaceId || "workspace atual";
   const { executeAgent } = useAgentExecution();
   const conversation = useConversation();
-  const threadKey = useMemo(() => {
-    const tenant = session.tenantId ?? "tenant";
-    const workspace = effectiveWorkspaceId ?? "workspace";
-    const agent = historyScope === "conversation" ? FALLBACK_AGENT.id : activeAgentId ?? FALLBACK_AGENT.id;
-    const topic =
-      typeof launcherContext?.topic === "string" && launcherContext.topic.trim().length > 0
-        ? launcherContext.topic.trim().toLowerCase()
-        : "default";
-    return `eiah:chat:${tenant}:${workspace}:${agent}:${topic}`;
-  }, [session.tenantId, effectiveWorkspaceId, activeAgentId, launcherContext?.topic, historyScope]);
   const conversationGenerationRef = useRef(0);
   const navigationRequestGenerationRef = useRef(0);
-  const skipHistoryPersistRef = useRef(false);
   const conversationKeyRef = useRef(threadKey);
   if (conversationKeyRef.current !== threadKey) {
     conversationKeyRef.current = threadKey;
@@ -629,29 +639,6 @@ export default function ChatAgentLauncher({
       ? selectedCatalogAgent.pricing.perRunCents
       : null;
   useEffect(() => {
-    if (identityShown) return;
-    if (!session.userId && !session.tenantId) return;
-    const storageKey = `eiah:greeted:${session.tenantId ?? "tenant"}:${effectiveWorkspaceId ?? "workspace"}`;
-    if (typeof window !== "undefined") {
-      const storage = window.sessionStorage;
-      if (storage.getItem(storageKey) === "1") {
-        setIdentityShown(true);
-        return;
-      }
-      storage.setItem(storageKey, "1");
-    }
-    const maskedUser = session.userId ? maskIdentity(session.userId, "usr") : "usr_…";
-    const maskedTenant = session.tenantId ? maskIdentity(session.tenantId, "ten") : "ten_…";
-    pushMessage({
-      id: `system-identity-${Date.now()}`,
-      role: "system",
-      content: `👋 Bem-vindo! Identifiquei seu cadastro: Usuário ${maskedUser} (Empresa ${maskedTenant}).`,
-      status: "done",
-    });
-    setIdentityShown(true);
-  }, [identityShown, session.userId, session.tenantId, effectiveWorkspaceId]);
-
-  useEffect(() => {
     if (!copyToast) return;
     const timer = window.setTimeout(() => setCopyToast(null), 2500);
     return () => window.clearTimeout(timer);
@@ -660,36 +647,42 @@ export default function ChatAgentLauncher({
   useEffect(() => {
     if (typeof window === "undefined") return;
     stopStreaming();
-    skipHistoryPersistRef.current = true;
-    const raw = window.sessionStorage.getItem(threadKey);
-    if (!raw) {
-      setMessages([]);
-      setRunId(null);
-      onRunIdChange?.(null);
-      return;
-    }
+    let restored: ReturnType<typeof readLauncherThreadHistory<ThreadSnapshot>>;
     try {
-      const parsed = JSON.parse(raw) as ThreadSnapshot;
-      setMessages(parsed.messages ?? []);
-      setRunId(parsed.runId ?? null);
-      onRunIdChange?.(parsed.runId ?? null);
-      // Run que estava sendo acompanhada ao recarregar: o estado real dela é lido e o acompanhamento é retomado ou o desfecho é dito.
-      const persistedTracking = readPersistedTracking(parsed.tracking);
-      if (persistedTracking) void resumeTrackingRef.current(persistedTracking, parsed.messages ?? []);
+      restored = readLauncherThreadHistory<ThreadSnapshot>(window.sessionStorage, threadKey, legacyThreadKey, historyOwner);
     } catch {
-      setMessages([]);
-      setRunId(null);
-      onRunIdChange?.(null);
+      restored = { snapshot: null, writable: false, source: "storage_unavailable", legacyPreserved: true };
     }
-  }, [threadKey, onRunIdChange]);
+    const parsed = restored.snapshot;
+    setMessages(parsed?.messages ?? []);
+    setRunId(parsed?.runId ?? null);
+    onRunIdChange?.(parsed?.runId ?? null);
+    setHydratedHistory({ key: threadKey, writable: restored.writable, receptionAllowed: restored.source !== "unverified_scoped" });
+    // Resume only the current owner scope. Unattributed legacy data remains untouched.
+    const persistedTracking = readPersistedTracking(parsed?.tracking);
+    if (persistedTracking) void resumeTrackingRef.current(persistedTracking, parsed?.messages ?? []);
+  }, [threadKey, session.token, receptionReset, onRunIdChange]);
+
+  useEffect(() => {
+    if (hydratedHistory?.key !== threadKey || !hydratedHistory.receptionAllowed) return;
+    // The engine owns eligibility, copy and snapshot; UI only transports hydrated state.
+    setMessages((previous) => mergeLauncherReception<ChatMessage>(previous, resolveLauncherReception({
+      historyHydrated: true, messages: previous, authenticated: Boolean(session.token),
+      scope: historyOwner, identity: session.presentationIdentity, activeAgentId,
+      activeDomain: session.activeDomain, topic: launcherContext?.topic,
+      domainHint: launcherContext?.domainHint, entryHint: launcherContext?.entryHint,
+      localHour: new Date().getHours(), agentProfile: selectedCatalogAgent,
+    })));
+  }, [hydratedHistory, threadKey, session.token, session.presentationIdentity, activeAgentId, session.activeDomain,
+    launcherContext?.topic, launcherContext?.domainHint, launcherContext?.entryHint]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    // A primeira renderização da nova chave ainda contém mensagens da chave anterior.
-    if (skipHistoryPersistRef.current) { skipHistoryPersistRef.current = false; return; }
-    const payload: ThreadSnapshot = { messages, runId, tracking: trackedRun };
-    window.sessionStorage.setItem(threadKey, JSON.stringify(payload));
-  }, [threadKey, messages, runId, trackedRun]);
+    // A scope change cannot persist the previous render's messages into the next user's history.
+    if (hydratedHistory?.key !== threadKey || !hydratedHistory.writable || !session.token || !session.userId) return;
+    const payload: ThreadSnapshot = { owner: historyOwner, messages, runId, tracking: trackedRun };
+    try { window.sessionStorage.setItem(threadKey, JSON.stringify(payload)); } catch { /* Memory-only conversation remains usable. */ }
+  }, [threadKey, hydratedHistory, messages, runId, trackedRun, session.token, session.userId]);
 
   const explicitRunIds = useMemo(
     () =>
@@ -806,6 +799,8 @@ export default function ChatAgentLauncher({
 
   // Botões de cartão na conversa (ex.: Aprovar/Recusar um pedido) enviam o texto direto, sem passar pelo "Enviar".
   const [autoSendInput, setAutoSendInput] = useState<string | null>(null);
+  const [receptionSending, setReceptionSending] = useScopedLauncherState(threadKey, false);
+  const receptionDispatchRef = useRef<{ key: string; busy: boolean } | null>(null);
   const sendReplyNow = (text: string) => {
     setInput(text);
     setAutoSendInput(text);
@@ -890,9 +885,22 @@ export default function ChatAgentLauncher({
             : message
         )
       );
+      // A completed current turn must be readable even after clicking an earlier reception option.
+      // Reuse the shared geometry policy; never override a deliberate reading gesture or a changed scope.
+      requestAnimationFrame(() => {
+        if (!params.isCurrent?.() || readerLeftEnd.current) return;
+        const viewport = scrollRef.current;
+        const target = viewport && Array.from(viewport.querySelectorAll<HTMLElement>("[data-message-id]")).find((element) => element.dataset.messageId === messageId);
+        if (!viewport || !target) return;
+        const shift = new DOMMatrixReadOnly(getComputedStyle(target).transform).m42;
+        const top = target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - shift;
+        const destination = replyScrollTop({ top, height: target.offsetHeight },
+          { height: viewport.clientHeight, scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight }, { followCurrentTurn: true });
+        if (destination !== null) viewport.scrollTo({ top: destination, behavior: "auto" });
+      });
       return true;
     },
-    []
+    [setMessages]
   );
 
   const persistHelpdeskSession = useCallback(
@@ -1376,10 +1384,22 @@ export default function ChatAgentLauncher({
   };
 
   // `handover`: espera que passa da decisão do turno para o encaminhamento adiante (cobre a digitação das mensagens intermediárias).
-  const sendTurn = async (handover: { release: () => void }) => {
-    const trimmed = input.trim();
-    const artifactText = pastedArtifactText.trim();
-    const hasAttachmentPayload = Boolean(selectedAttachment) || Boolean(artifactText);
+  const launcherAccessContext = {
+          tenantId: session.tenantId,
+          workspaceId: effectiveWorkspaceId,
+          roleProfile: session.experience?.roleProfile ?? null,
+          activeDomain: session.activeDomain ?? null,
+          installedProducts: session.installedProducts ?? null,
+          entitlements: session.entitlements ?? null,
+        };
+
+  const sendTurn = async (handover: { release: () => void }, receptionSelection?: LauncherReceptionSelection) => {
+    // Informational selection has its own input; the user's composer and attachment drafts stay untouched.
+    const turnAttachment = receptionSelection ? null : selectedAttachment;
+    const clearTurnAttachments = () => { if (!receptionSelection) clearAttachmentComposer(); };
+    const trimmed = (receptionSelection?.label ?? input).trim();
+    const artifactText = receptionSelection ? "" : pastedArtifactText.trim();
+    const hasAttachmentPayload = Boolean(turnAttachment) || Boolean(artifactText);
     if ((!trimmed && !hasAttachmentPayload) || isStreaming) return;
     // Contexto de origem do turno: a mesma chave do estado de espera (conversa, usuário, sessão e agente; hidratação da sessão não conta como troca).
     // Garantia efetiva: se o contexto mudar durante a decisão ou a digitação do aviso, o turno para ali; não encaminha a consulta, não conclui a digitação
@@ -1391,9 +1411,9 @@ export default function ChatAgentLauncher({
     const creationCredential = credentialOf(getSession());
     const resolvedAgentId = activeAgentId ?? FALLBACK_AGENT.id;
     let uploadedArtifacts: UploadedDocumentInfo[] = [];
-    if (attachmentIntake.enabled && selectedAttachment) {
+    if (attachmentIntake.enabled && turnAttachment) {
       const formData = new FormData();
-      formData.append("files", selectedAttachment);
+      formData.append("files", turnAttachment);
       setIsUploadingAttachment(true);
       setAttachmentUploadError(null);
       try {
@@ -1407,8 +1427,8 @@ export default function ChatAgentLauncher({
         setIsUploadingAttachment(false);
       }
     }
-    const attachmentSummary = selectedAttachment
-      ? `Arquivo anexado: ${selectedAttachment.name} (${Math.max(1, Math.round(selectedAttachment.size / 1024))} KB, ${selectedAttachment.type || "tipo não informado"}).`
+    const attachmentSummary = turnAttachment
+      ? `Arquivo anexado: ${turnAttachment.name} (${Math.max(1, Math.round(turnAttachment.size / 1024))} KB, ${turnAttachment.type || "tipo não informado"}).`
       : "";
     const uploadedArtifactsBlock =
       uploadedArtifacts.length > 0
@@ -1420,7 +1440,7 @@ export default function ChatAgentLauncher({
             ),
           ].join("\n")
         : "";
-    const effectiveInput = trimmed || (selectedAttachment ? "Quero revisar o arquivo anexado." : "Quero analisar o texto colado.");
+    const effectiveInput = trimmed || (turnAttachment ? "Quero revisar o arquivo anexado." : "Quero analisar o texto colado.");
     const intakeContext =
       attachmentIntake.enabled && hasAttachmentPayload
         ? [
@@ -1452,7 +1472,7 @@ export default function ChatAgentLauncher({
     });
     const isEiahHelpCenter = turnEiahMode === "help";
     if (isUnifiedEiahMode) setLastRouteIntent(routeIntent);
-    setInput("");
+    if (!receptionSelection) setInput("");
     pushMessage({
       id: `user-${Date.now()}`,
       role: "user",
@@ -1462,11 +1482,12 @@ export default function ChatAgentLauncher({
     navigationRequestGenerationRef.current += 1;
     const localIntentResult = conversation.analyze(effectiveInput);
     // A espera pela decisão (avaliação do handoff, ativação, cobrança, reivindicação) é trabalho pendente desde a mensagem do usuário.
-    const turnDecision = await trackDecision(pendingWork.tracker, handover, async () => enrichLauncherDecisionWithNoticeAck(await enrichLauncherDecisionWithVerticalApprovalChat(await enrichLauncherDecisionWithFrontDoorIntake(await enrichLauncherDecisionWithFrontDoorBilling(await enrichLauncherDecisionWithVerticalActivation(await enrichLauncherDecisionWithVerticalHandoff(
+    const turnDecision = await trackDecision(pendingWork.tracker, handover, async () => enrichLauncherDecisionWithFrontDoorDiscovery(await enrichLauncherDecisionWithNoticeAck(await enrichLauncherDecisionWithVerticalApprovalChat(await enrichLauncherDecisionWithFrontDoorIntake(await enrichLauncherDecisionWithFrontDoorBilling(await enrichLauncherDecisionWithVerticalActivation(await enrichLauncherDecisionWithVerticalHandoff(
       await enrichLauncherDecisionWithImobRuntimeShadow(
       await resolveLauncherTurnDecision({
         input: turnInput,
         trimmedInput: effectiveInput,
+        receptionSelection,
         routeIntent,
         proposalMode,
         isUnifiedEiah: isUnifiedEiahMode,
@@ -1487,21 +1508,14 @@ export default function ChatAgentLauncher({
           available: showImobSurface,
           consume: imobFrontDoor.consumeOperationalTurn,
         },
-        accessContext: {
-          tenantId: session.tenantId,
-          workspaceId: effectiveWorkspaceId,
-          roleProfile: session.experience?.roleProfile ?? null,
-          activeDomain: session.activeDomain ?? null,
-          installedProducts: session.installedProducts ?? null,
-          entitlements: session.entitlements ?? null,
-        },
+        accessContext: launcherAccessContext,
       }),
       { tenantId: session.tenantId, workspaceId: effectiveWorkspaceId },
       ),
-    )))))));
+    ))))))));
     if (!turnIsCurrent()) return;
     if (turnDecision?.turnConsumed) {
-      clearAttachmentComposer();
+      clearTurnAttachments();
       return;
     }
     if (turnDecision?.content) {
@@ -1515,7 +1529,7 @@ export default function ChatAgentLauncher({
         decision: turnDecision,
         quickReplyUsed,
       });
-      const localSnapshot = attachImobHistoryCardToSnapshot(attachImobManagementCardToSnapshot(attachPreDuimpCardToSnapshot(attachFrontDoorBillingToSnapshot(attachFrontDoorAccessCardToSnapshot(attachVerticalAccessNoticeToSnapshot(attachVerticalApprovalChatToSnapshot(attachVerticalHandoffToSnapshot(createLauncherPresentationSnapshot({
+      const localSnapshot = attachFrontDoorDiscoveryToSnapshot(attachImobHistoryCardToSnapshot(attachImobManagementCardToSnapshot(attachPreDuimpCardToSnapshot(attachFrontDoorBillingToSnapshot(attachFrontDoorAccessCardToSnapshot(attachVerticalAccessNoticeToSnapshot(attachVerticalApprovalChatToSnapshot(attachVerticalHandoffToSnapshot(createLauncherPresentationSnapshot({
         selectedAgent: selectedCatalogAgent,
         routeIntent: turnDecision.presentationRouteIntent,
         eiahMode: turnDecision.eiahMode ?? turnEiahMode,
@@ -1535,11 +1549,11 @@ export default function ChatAgentLauncher({
         proposalMode,
         attachmentIntake,
         usedReplyInputs: [...usedQuickReplyKeys],
-      }), turnDecision), turnDecision), turnDecision.verticalAccessNotice), turnDecision), turnDecision), turnDecision), turnDecision), turnDecision);
+      }), turnDecision), turnDecision), turnDecision.verticalAccessNotice), turnDecision), turnDecision), turnDecision), turnDecision), turnDecision), turnDecision);
       if (turnDecision.agentSwitchRequest?.switchImmediately && onAgentChangeRequest) {
         setPendingAgentReplayInput(turnDecision.agentSwitchRequest.replayInput ?? null);
         onAgentChangeRequest(turnDecision.agentSwitchRequest.targetAgentId);
-        clearAttachmentComposer();
+        clearTurnAttachments();
         return;
       }
       const typed = await pushAssistantMessageWithTyping({
@@ -1580,9 +1594,9 @@ export default function ChatAgentLauncher({
           localSnapshot.verticalContext &&
           lastAssistantSnapshot.verticalContext !== localSnapshot.verticalContext
         ),
-        feature: selectedAttachment || pastedArtifactText.trim() ? "document_intake" : null,
+        feature: turnAttachment || artifactText ? "document_intake" : null,
       });
-      clearAttachmentComposer();
+      clearTurnAttachments();
       return;
     }
     stopStreaming();
@@ -1660,7 +1674,7 @@ export default function ChatAgentLauncher({
       });
       beginTracking(created.id, creationCredential);
       await startSse(created.id);
-      clearAttachmentComposer();
+      clearTurnAttachments();
     } catch (error) {
       // Erro de um turno cujo contexto já mudou não vira mensagem no contexto novo nem derruba o acompanhamento dele.
       if (!turnIsCurrent() || !sameCredential(creationCredential, credentialOf(getSession()))) {
@@ -1688,17 +1702,35 @@ export default function ChatAgentLauncher({
           usedReplyInputs: [...usedQuickReplyKeys],
         }),
       });
-      clearAttachmentComposer();
+      clearTurnAttachments();
     }
   };
 
   // Envio de mensagem, quick reply e ação de cartão passam todos por aqui. A ponte de espera é solta em qualquer saída do turno.
-  const handleSend = async () => {
+  const handleSend = async (receptionSelection?: LauncherReceptionSelection) => {
+    if (!receptionSelection && receptionDispatchRef.current?.busy) return;
+    let dispatch: NonNullable<typeof receptionDispatchRef.current> | null = null;
+    if (receptionSelection) {
+      const key = `${threadKey}:${receptionReset?.key === threadKey ? receptionReset.counter : 0}`;
+      if (receptionDispatchRef.current?.key !== key) receptionDispatchRef.current = { key, busy: false };
+      dispatch = receptionDispatchRef.current;
+      if (!dispatch || dispatch.busy || showWaiting || isStreaming) return;
+      dispatch.busy = true;
+      setReceptionSending(true);
+    }
     const handover = { release: () => {} };
+    const dispatchScope = pendingWork.tracker.scope();
     try {
-      await sendTurn(handover);
+      await sendTurn(handover, receptionSelection);
+    } catch (error) {
+      if (!receptionSelection) throw error;
+      if (pendingWork.tracker.scope() === dispatchScope) {
+        await pushAssistantMessageWithTyping({ idPrefix: "assistant-guidance-error",
+          ...resolveLauncherConversationOptionFailure(), isCurrent: () => pendingWork.tracker.scope() === dispatchScope });
+      }
     } finally {
       handover.release();
+      if (dispatch) { dispatch.busy = false; if (receptionDispatchRef.current === dispatch) setReceptionSending(false); }
     }
   };
 
@@ -1809,8 +1841,11 @@ export default function ChatAgentLauncher({
     setAttachmentDocumentType("contract");
     setAttachmentAnalysisMode("full_review");
     if (typeof window !== "undefined") {
-      window.sessionStorage.removeItem(threadKey);
+      if (hydratedHistory?.key === threadKey && hydratedHistory.writable) {
+        try { window.sessionStorage.removeItem(threadKey); } catch { /* Do not clear other histories. */ }
+      }
     }
+    setReceptionReset((previous) => ({ key: threadKey, counter: (previous?.counter ?? 0) + 1 }));
     // Mensagens de papel "system" não aparecem na conversa (só a identidade): o aviso é do assistente para ser visto. Só entra se o contexto
     // (escopo e credencial) ainda for o da conversa nova quando a API responder.
     void abandoning.then((result) => {
@@ -2329,6 +2364,12 @@ export default function ChatAgentLauncher({
                               const displayRunId = extractedRunId || message.runId || "";
                               const messageRunFinance = message.runId ? runFinanceByRunId[message.runId] ?? null : null;
                               const messageSnapshot = message.presentationSnapshot;
+                              const receptionPresentation = resolveLauncherConversationOptions({
+                                messageId: message.id, content: message.content, snapshot: messageSnapshot, activeAgentId,
+                                activeDomain: session.activeDomain, proposalMode,
+                                authenticated: Boolean(session.token && historyOwner.userId),
+                                accessContext: launcherAccessContext,
+                              });
                               const messageQuickReplies =
                                 messageSnapshot?.quickReplies && messageSnapshot.quickReplies.length > 0
                                   ? messageSnapshot.quickReplies
@@ -2454,7 +2495,23 @@ export default function ChatAgentLauncher({
                                     </div>
                                   ) : null}
 
-                                  {messageQuickReplies.length > 0 ? (
+                                  {receptionPresentation ? (
+                                    <div className="eiah-reception-options" data-testid="eiah-reception-options" style={{ maxWidth: receptionPresentation.maxWidth }}>
+                                      {receptionPresentation.heading ? <span className="text-xs text-muted-foreground">{receptionPresentation.heading}</span> : null}
+                                      <div className="grid min-w-0 gap-2">
+                                        {receptionPresentation.options.map((option) => (
+                                          <button key={option.label} type="button" data-eiah-conversation-option="true" data-eiah-reception-option={message.id === "assistant-eiah-reception-v1" ? "true" : undefined}
+                                            data-option-interaction={option.interaction} aria-busy={receptionSending || showWaiting || isStreaming}
+                                            disabled={receptionSending || showWaiting || isStreaming}
+                                            onClick={() => { if (option.interaction === "fill_composer") setInput(option.label);
+                                              else if (messageSnapshot) void handleSend({ messageId: message.id, snapshot: messageSnapshot, label: option.label }); }}>
+                                            <span className="min-w-0 flex-1">{option.label}</span>
+                                            <span aria-hidden="true" className="shrink-0 text-muted-foreground">›</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ) : messageQuickReplies.length > 0 ? (
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                                     <span>Quer aprofundar algo?</span>
                                     <div className="flex flex-wrap gap-2">
@@ -2654,7 +2711,7 @@ export default function ChatAgentLauncher({
             ) : null}
 	            <button
 	              type="button"
-	              onClick={handleSend}
+	              onClick={() => { void handleSend(); }}
               aria-label={isUploadingAttachment ? "Enviando mensagem" : "Enviar mensagem"}
               title={isUploadingAttachment ? "Enviando mensagem" : "Enviar mensagem"}
               aria-busy={isUploadingAttachment}

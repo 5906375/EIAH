@@ -1,5 +1,6 @@
 import { apiGetSessionContext } from "@/lib/api";
 import { getSession, updateSession } from "./sessionStore";
+import { presentationIdentityFromContext } from "./presentationIdentity";
 
 let requestGeneration = 0;
 const latestRequests = new Map<string, number>();
@@ -45,6 +46,7 @@ export async function syncSessionContext(
       tenantId: context.tenantId,
       workspaceId: context.workspaceId,
       userId: context.userId ?? undefined,
+      presentationIdentity: presentationIdentityFromContext(context, getSession().presentationIdentity),
       activeDomain: context.activeDomain,
       logisticaAccess: context.capabilities?.logisticaContext ?? null,
       availableDomains: context.availableDomains,

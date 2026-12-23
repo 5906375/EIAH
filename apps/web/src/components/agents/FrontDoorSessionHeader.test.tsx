@@ -15,7 +15,7 @@ import { isImobSurfaceAvailable } from "@/lib/entitlements";
 import { getSession, updateSession, type AppSessionState } from "@/state/sessionStore";
 import { ImobActionMenuBar } from "@/features/imob/ImobActionMenuBar";
 import { IMOB_ACTION_MENUS } from "@/features/imob/imobActionMenus";
-import { createLauncherPresentationSnapshot, resolveLauncherNavigationDecision } from "./chatLauncherEngine";
+import { createLauncherPresentationSnapshot, resolveLauncherNavigationDecision, resolveLauncherConversationOptionFailure } from "./chatLauncherEngine";
 import { credentialOf, sameCredential } from "./runLifecycle";
 import { attachVerticalHandoffToSnapshot, enrichLauncherDecisionWithVerticalHandoff } from "./verticalHandoffEngine";
 import { attachPreDuimpCardToSnapshot } from "./preDuimpConversationEngine";
@@ -222,9 +222,14 @@ test("handler real de Nova conversa limpa histórico e preserva domínio/superf�
   let abandonResult: string | null = null; // o que a API respondeu ao pedido de cancelamento (null = nada em andamento)
   let scopeNow = "scope-test"; // escopo ATUAL: mudar depois da chamada simula troca de contexto antes da resposta da API
   const notices: unknown[] = [];
+  let receptionRequests = 0;
   const environment: Record<string, unknown> = {
     session: before, updateSession, conversationGenerationRef: { current: 0 }, imobPersistence: { startNew: () => undefined }, threadKey: "thread-test", baseLedger: () => [],
     setMessages: (next: unknown[]) => { messages = next; },
+    hydratedHistory: { key: "thread-test", writable: true },
+    setReceptionReset: (update: (previous: null) => { key: string }) => {
+      assert.equal(update(null).key, "thread-test"); receptionRequests += 1;
+    },
     window: { sessionStorage: { removeItem: (key: string) => removedKeys.push(key) } },
     // Run acompanhada: o aviso da conversa nova diz o resultado REAL do pedido (aceito, falha, já terminada); descarte local não avisa.
     abandonTracking: async () => { abandoned += 1; return abandonResult; }, pushMessage: (message: unknown) => { notices.push(message); },
@@ -236,6 +241,7 @@ test("handler real de Nova conversa limpa histórico e preserva domínio/superf�
   new Function("environment", `with (environment) { ${transpileReturn(newConversationInitializer!)} }`)(environment)();
   assert.deepEqual(messages, []);
   assert.deepEqual(removedKeys, ["thread-test"]);
+  assert.equal(receptionRequests, 1, "a UI solicita uma nova resolução, sem fabricar conteúdo/snapshot");
   assert.equal(getSession(), before);
   assert.equal(getSession().activeDomain, "imob");
   assert.ok(surfaceHtml(getSession(), messages).includes("Negócios"));
@@ -244,6 +250,11 @@ test("handler real de Nova conversa limpa histórico e preserva domínio/superf�
   assert.equal(notices.length, 0, "sem run em andamento não há aviso");
   // O aviso diz o que a API respondeu, só DEPOIS da resposta; descarte local e nada em andamento não avisam.
   const handler = new Function("environment", `with (environment) { ${transpileReturn(newConversationInitializer!)} }`)(environment);
+  environment.hydratedHistory = { key: "thread-test", writable: false };
+  handler();
+  assert.deepEqual(removedKeys, ["thread-test"], "registro sem autoria confirmada não pode ser removido");
+  await Promise.resolve();
+  environment.hydratedHistory = { key: "thread-test", writable: true };
   for (const [result, expected] of [["cancel_accepted", "aviso:cancel_accepted"], ["cancel_failed", "aviso:cancel_failed"], ["cancel_already_finished", "aviso:cancel_already_finished"], ["discarded_locally", null], [null, null]] as const) {
     abandonResult = result;
     const before = notices.length;
@@ -270,7 +281,7 @@ test("resposta digitada respeita a pausa de rolagem enquanto o usuário lê acim
   }
   findTyping(launcherSource);
   assert.ok(initializer);
-  const factory = new Function("useCallback", "setMessages", "scrollRef", "followConversationEnd", "requestAnimationFrame", "window",
+  const factory = new Function("useCallback", "setMessages", "scrollRef", "followConversationEnd", "requestAnimationFrame", "window", "readerLeftEnd",
     ts.transpileModule(`return (${initializer.getText(launcherSource)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
   for (const pause of [false, true]) {
     const follow = { current: true };
@@ -278,7 +289,7 @@ test("resposta digitada respeita a pausa de rolagem enquanto o usuário lê acim
     let scrolls = 0;
     const typeReply = factory((fn: unknown) => fn, () => { if (++updates === 3 && pause) follow.current = false; },
       { current: { scrollHeight: 2000, scrollTo: () => { scrolls++; } } }, follow,
-      (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() });
+      (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() }, { current: false });
     await typeReply({ idPrefix: "synthetic", content: "Resposta sintética longa para conferir a leitura anterior" });
     assert.ok(updates > 5);
     if (pause) assert.equal(scrolls, 1, "novos trechos não puxam o leitor ao fim");
@@ -294,7 +305,7 @@ test("digitação do aviso: contexto que muda durante ou ao fim da digitação i
   }
   findTyping(launcherSource);
   assert.ok(initializer);
-  const factory = new Function("useCallback", "setMessages", "scrollRef", "followConversationEnd", "requestAnimationFrame", "window",
+  const factory = new Function("useCallback", "setMessages", "scrollRef", "followConversationEnd", "requestAnimationFrame", "window", "readerLeftEnd",
     ts.transpileModule(`return (${initializer.getText(launcherSource)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
   type Row = { id: string; content?: string; status?: string };
   const CONTENT = "um dois"; // três trechos: "um", " ", "dois"
@@ -303,7 +314,7 @@ test("digitação do aviso: contexto que muda durante ou ao fim da digitação i
     let messages: Row[] = [{ id: "synthetic-existing", content: "mensagem de outra origem", status: "done" }, { id: "assistant-other", content: "outra", status: "done" }];
     const setMessages = (update: Row[] | ((previous: Row[]) => Row[])) => { messages = typeof update === "function" ? update(messages) : update; };
     let calls = 0;
-    const typeReply = factory((fn: unknown) => fn, setMessages, { current: null }, { current: false }, (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() });
+    const typeReply = factory((fn: unknown) => fn, setMessages, { current: null }, { current: false }, (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() }, { current: false });
     const typed = await typeReply({ idPrefix: "synthetic", content: CONTENT, isCurrent: () => ++calls < staleOnCall });
     if (staleOnCall === Infinity) {
       assert.equal(typed, true);
@@ -318,7 +329,7 @@ test("digitação do aviso: contexto que muda durante ou ao fim da digitação i
   }
   // Sem isCurrent o comportamento de antes é o mesmo (devolve true e conclui).
   let plain: Row[] = [];
-  const plainType = factory((fn: unknown) => fn, (update: (previous: Row[]) => Row[]) => { plain = update(plain); }, { current: null }, { current: false }, (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() });
+  const plainType = factory((fn: unknown) => fn, (update: (previous: Row[]) => Row[]) => { plain = update(plain); }, { current: null }, { current: false }, (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() }, { current: false });
   assert.equal(await plainType({ idPrefix: "synthetic", content: CONTENT }), true);
   assert.equal(plain.length, 1);
 });
@@ -385,4 +396,83 @@ test("indicador de espera: texto exato, um único role=status e nada na marcaç�
   assert.equal((html.match(/Buscando informação\.\.\./g) ?? []).length, 1, "o texto aparece uma vez");
   assert.match(html, /<span class="front-door-waiting-label">Buscando informação\.\.\.<\/span>/, "só o rótulo pulsa (opacidade via CSS); o texto é estático");
   assert.doesNotMatch(html, /aria-live|aria-busy/, "sem região que reanuncie a cada atualização");
+});
+
+
+test("completed explicit turn follows its answer from an earlier menu position without relaxing hydration", () => {
+  const reply = { top: 2000, height: 200 }; const viewport = { height: 400, scrollTop: 0, scrollHeight: 2600 };
+  assert.equal(replyScrollTop(reply, viewport), null);
+  assert.equal(replyScrollTop(reply, viewport, { followCurrentTurn: true }), 2600);
+});
+
+test("a tall current answer aligns its beginning; passive history still does not scroll", () => {
+  const reply = { top: 1800, height: 900 }; const viewport = { height: 400, scrollTop: 20, scrollHeight: 3100 };
+  assert.equal(replyScrollTop(reply, viewport), null);
+  assert.equal(replyScrollTop(reply, viewport, { followCurrentTurn: true }), 1820);
+});
+
+
+test("typing completion aligns the current answer but never overrides a manual reading gesture", async () => {
+  let initializer: ts.Expression | undefined;
+  function findTyping(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(launcherSource) === "pushAssistantMessageWithTyping") initializer = node.initializer;
+    ts.forEachChild(node, findTyping);
+  }
+  findTyping(launcherSource); assert.ok(initializer);
+  const factory = new Function("useCallback", "setMessages", "scrollRef", "followConversationEnd", "requestAnimationFrame", "window", "readerLeftEnd", "replyScrollTop", "DOMMatrixReadOnly", "getComputedStyle",
+    ts.transpileModule(`return (${initializer.getText(launcherSource)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+  for (const manualReading of [false, true]) {
+    let rows: Array<{ id: string; status?: string }> = []; const scrolls: number[] = [];
+    const target = { dataset: { get messageId() { return rows.at(-1)?.id; } }, offsetHeight: 200, getBoundingClientRect: () => ({ top: 1800 }) };
+    const viewport = { clientHeight: 400, scrollTop: 0, scrollHeight: 3000, querySelectorAll: () => [target], getBoundingClientRect: () => ({ top: 0 }), scrollTo: ({ top }: { top: number }) => { scrolls.push(top); } };
+    const typeReply = factory((fn: unknown) => fn, (update: (previous: typeof rows) => typeof rows) => { rows = update(rows); },
+      { current: viewport }, { current: false }, (fn: () => void) => fn(), { setTimeout: (fn: () => void) => fn() },
+      { current: manualReading }, replyScrollTop, class { m42 = 0; }, () => ({ transform: "none" }));
+    assert.equal(await typeReply({ idPrefix: "synthetic", content: "Resposta sintética", isCurrent: () => true }), true);
+    assert.equal(rows.at(-1)?.status, "done");
+    assert.deepEqual(scrolls, manualReading ? [] : [3000]);
+  }
+});
+
+
+// Exercise the actual async dispatcher, including error paths, without duplicating its implementation.
+let guidanceDispatch: ts.Expression | undefined;
+function findGuidanceDispatch(node: ts.Node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(launcherSource) === "handleSend") guidanceDispatch = node.initializer;
+  ts.forEachChild(node, findGuidanceDispatch);
+}
+findGuidanceDispatch(launcherSource); assert.ok(guidanceDispatch);
+const dispatchFactory = new Function("threadKey", "receptionReset", "receptionDispatchRef", "showWaiting", "isStreaming", "setReceptionSending", "pendingWork", "sendTurn", "pushAssistantMessageWithTyping", "resolveLauncherConversationOptionFailure",
+  ts.transpileModule(`return (${guidanceDispatch.getText(launcherSource)});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+
+test("guidance failure uses agent feedback, releases the gate and allows an explicit retry", async () => {
+  const ref = { current: null }; const busy: boolean[] = []; const replies: any[] = []; let sends = 0;
+  const dispatch = dispatchFactory("A", null, ref, false, false, (value: boolean) => busy.push(value),
+    { tracker: { scope: () => "scope-A" } }, async () => { if (++sends === 1) throw Error("Internal diagnostic must not be shown"); },
+    async (reply: any) => replies.push(reply), resolveLauncherConversationOptionFailure);
+  await dispatch({ label: "Explique as páginas" });
+  assert.equal(replies.length, 1); assert.equal(replies[0].content, resolveLauncherConversationOptionFailure().content);
+  assert.doesNotMatch(replies[0].content, /Internal diagnostic/); assert.equal(replies[0].isCurrent(), true);
+  assert.deepEqual(busy, [true, false]); await dispatch({ label: "Explique as páginas" }); assert.equal(sends, 2);
+  assert.deepEqual(busy, [true, false, true, false]);
+});
+
+test("guidance stale failure cannot write or unlock a newer dispatch in another conversation", async () => {
+  let reject!: (reason: Error) => void; const pending = new Promise((_, r) => { reject = r; });
+  const ref: { current: any } = { current: null }; const busy: boolean[] = []; const replies: any[] = []; let scope = "A";
+  const dispatch = dispatchFactory("A", null, ref, false, false, (value: boolean) => busy.push(value),
+    { tracker: { scope: () => scope } }, async () => pending, async (reply: any) => replies.push(reply), resolveLauncherConversationOptionFailure);
+  const sent = dispatch({ label: "Explique as páginas" }); scope = "B"; const newer = { key: "A:1", busy: true }; ref.current = newer;
+  reject(Error("late failure")); await sent;
+  assert.deepEqual(replies, []); assert.equal(ref.current, newer); assert.equal(newer.busy, true); assert.deepEqual(busy, [true]);
+});
+
+test("guidance dispatch blocks duplicate and manual submissions while busy", async () => {
+  let finish!: () => void; const pending = new Promise<void>(resolve => { finish = resolve; }); let sends = 0;
+  const ref = { current: null }; const replies: any[] = [];
+  const dispatch = dispatchFactory("A", null, ref, false, false, () => {}, { tracker: { scope: () => "A" } },
+    async () => { sends++; await pending; }, async (reply: any) => replies.push(reply), resolveLauncherConversationOptionFailure);
+  const first = dispatch({ label: "Explique as páginas" });
+  await dispatch({ label: "Explique as páginas" }); await dispatch({ label: "Me mostre o caminho mais rápido" }); await dispatch();
+  assert.equal(sends, 1); finish(); await first; assert.deepEqual(replies, []);
 });

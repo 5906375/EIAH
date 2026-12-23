@@ -23,13 +23,17 @@ export function appendedAssistantReplyId(previousIds: readonly string[], message
  * (a conversa recém-restaurada fica no topo, muito acima do fim). A decisão de preservar a leitura manual NÃO é desta função:
  * é do launcher, por gesto deliberado do usuário (o conteúdo que cresce sem rolagem não pode simular que o leitor saiu do fim).
  * Cabendo na área visível vai ao fim; sendo mais alta, o INÍCIO dela (um card alto nunca esconde o título).
+ * Um turno corrente explicitamente enviado pode concluir depois que o clique voltou às opções iniciais, longe do fim.
+ * Nesse caso followCurrentTurn permite alinhar a resposta; o chamador ainda deve proteger escopo e gesto de leitura manual.
+ * Hidratação e mensagens proativas continuam com a guarda conservadora padrão.
  * `reply.top` é a distância do topo da resposta ao topo da área visível.
  */
 export function replyScrollTop(
   reply: { top: number; height: number },
   viewport: { height: number; scrollTop: number; scrollHeight: number },
+  options: { followCurrentTurn?: boolean } = {},
 ): number | null {
   const distanceBefore = viewport.scrollHeight - viewport.scrollTop - viewport.height - reply.height;
-  if (distanceBefore > viewport.height) return null;
+  if (distanceBefore > viewport.height && !options.followCurrentTurn) return null;
   return reply.height > viewport.height ? Math.max(0, viewport.scrollTop + reply.top) : viewport.scrollHeight;
 }

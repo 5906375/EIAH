@@ -1,3 +1,4 @@
+import { useMigratedAccessStore } from "../services/accessPersistence";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -87,8 +88,9 @@ function getLegacyCredentials(): LegacyCredential[] {
 
 export async function ensureLegacyCredentialStore() {
   if (!legacyStoreInitPromise) {
-    legacyStoreInitPromise = prismaGlobal
-      .$executeRawUnsafe(`
+    legacyStoreInitPromise = (async () => {
+      if (await useMigratedAccessStore(prismaGlobal, ["legacy_auth_credentials"])) return;
+      await prismaGlobal.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS legacy_auth_credentials (
           user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
           email TEXT UNIQUE NOT NULL,
@@ -96,8 +98,8 @@ export async function ensureLegacyCredentialStore() {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-      `)
-      .then(() => undefined);
+      `);
+    })();
   }
   return legacyStoreInitPromise;
 }

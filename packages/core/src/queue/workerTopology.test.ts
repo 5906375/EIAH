@@ -136,3 +136,40 @@ test("uses non-consuming defaults only in tests", () => {
     runAtivoUniversal: false,
   });
 });
+
+test("preserves API auxiliary consumer defaults outside tests", () => {
+  assert.deepEqual(resolveWorkerTopology(env()).apiConsumers, {
+    imobPostRunMutations: true,
+    runEventsOutbox: true,
+  });
+  assert.deepEqual(resolveWorkerTopology({ NODE_ENV: "test" }).apiConsumers, {
+    imobPostRunMutations: false,
+    runEventsOutbox: false,
+  });
+});
+
+test("disables all queue consumers for Access without disabling event production", () => {
+  const topology = resolveWorkerTopology(env({
+    RUN_QUEUE_CONSUMER_MODE: "disabled",
+    IMOB_POST_RUN_MUTATION_WORKER_ENABLED: "false",
+    RUN_EVENTS_OUTBOX_PROCESSOR_ENABLED: "false",
+    RUN_EVENTS_USE_OUTBOX: "true",
+  }));
+  assert.deepEqual(topology.consumes, { runs: false, runAtivoUniversal: false });
+  assert.deepEqual(topology.apiConsumers, { imobPostRunMutations: false, runEventsOutbox: false });
+});
+
+test("configures API auxiliary consumers independently", () => {
+  const topology = resolveWorkerTopology(env({
+    IMOB_POST_RUN_MUTATION_WORKER_ENABLED: "off",
+    RUN_EVENTS_OUTBOX_PROCESSOR_ENABLED: "on",
+  }));
+  assert.deepEqual(topology.apiConsumers, { imobPostRunMutations: false, runEventsOutbox: true });
+});
+
+test("rejects malformed API consumer flags instead of silently enabling them", () => {
+  expectReason(env({ IMOB_POST_RUN_MUTATION_WORKER_ENABLED: "disabled" }),
+    "WORKER_TOPOLOGY_IMOB_CONSUMER_FLAG_INVALID");
+  expectReason(env({ RUN_EVENTS_OUTBOX_PROCESSOR_ENABLED: "" }),
+    "WORKER_TOPOLOGY_OUTBOX_CONSUMER_FLAG_INVALID");
+});

@@ -1,0 +1,49 @@
+# INTERNAL: local validation only. No historical socket, mounts or volumes.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    pull_policy: never
+    container_name: eiah-validation-postgres
+    restart: "no"
+    env_file:
+      - local/postgres.env
+    ports:
+      - "127.0.0.1:15433:5432"
+    volumes:
+      - validation_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eiah_validation -d eiah_validation"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [validation]
+  redis:
+    image: redis:7
+    pull_policy: never
+    container_name: eiah-validation-redis
+    restart: "no"
+    env_file:
+      - local/redis.env
+    command:
+      - sh
+      - -c
+      - 'exec /usr/local/bin/docker-entrypoint.sh redis-server --appendonly yes --protected-mode yes --requirepass "$$REDIS_PASSWORD"'
+    ports:
+      - "127.0.0.1:16379:6379"
+    volumes:
+      - validation_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [validation]
+volumes:
+  validation_postgres:
+    name: eiah_runtime_validation_p1_postgres_data
+  validation_redis:
+    name: eiah_runtime_validation_p1_redis_data
+networks:
+  validation:
+    name: eiah-runtime-validation-p1
+    internal: true
