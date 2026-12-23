@@ -299,3 +299,7 @@ apps/api/src/tests/front-door-discovery-homologation.test.ts
 apps/web/src/components/agents/frontDoorDiscoveryHomologationReplay.test.ts
 apps/api/src/tests/front-door-discovery-structured.test.ts
 apps/web/src/components/agents/frontDoorDiscoveryBaseline.test.ts
+apps/web/src/components/agents/frontDoorDiscoveryCostScope.test.ts
+apps/api/src/tests/run-execution-authority.test.ts
+apps/api/src/tests/model-policy.test.ts
+apps/api/src/tests/guardian-execution-integration.test.ts
