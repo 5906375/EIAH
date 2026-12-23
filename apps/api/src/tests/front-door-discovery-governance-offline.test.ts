@@ -1,18 +1,23 @@
-// P3-D.4 | Casos em memória de front-door-discovery-homologation.test.ts (4c304c1d).
-// A suíte integral de origem também cobre credenciais, TCP e travas em arquivos.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import {
   HOMOLOGATION_SCENARIOS,
   FIRST_REAL_HOMOLOGATION_SCENARIO,
   REAL_MODE_CONFIRMATION,
   readHomologationSettings,
+  readLedgerFile,
   summarizeLedgerGovernance,
   resolveScenarioSelection,
   runDiscoveryHomologation,
   summarizeLedger,
   type LedgerEntry,
 } from "../homologation/frontDoorDiscoveryHomologation";
+import { installOutboundGuard, OutboundDeniedError } from "../homologation/outboundGuard";
+import { acquireLedgerLock, loadPrivateCredential, withLedgerLock } from "../homologation/discoveryHomologationFiles";
 import { FRONT_DOOR_DISCOVERY_SCHEMA_VERSION } from "@eiah/contracts";
 import { SIMULATED_INTERPRETATIONS } from "../homologation/simulatedInterpretations";
 import type { LlmExecutorParams, LlmExecutorResult } from "../orchestrator/llmExecutor";
@@ -54,6 +59,68 @@ test("configuração: simulação válida; modo real exige confirmação, ledger
   assert.ok(readHomologationSettings({ ...baseEnv, EIAH_DISCOVERY_LLM_ALLOWED_PROVIDERS: "" }).errors.some((error) => error.includes("não vazia")));
   assert.ok(readHomologationSettings({ ...baseEnv, EIAH_HOMOLOGATION_MAX_TOTAL_COST_USD: "0.5" }).errors.some((error) => error.includes("<= 0.1")));
   assert.ok(readHomologationSettings({ ...baseEnv, EIAH_HOMOLOGATION_MAX_CALLS: "10" }).errors.some((error) => error.includes("<= 9")));
+});
+
+test("credencial privada: valida arquivo sem expor conteúdo; recusa permissão, link, Git, chave alheia", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "eiah-p321-cred-"));
+  try {
+    const dir = path.join(root, "secrets");
+    fs.mkdirSync(dir, { mode: 0o700 });
+    const file = path.join(dir, "provider.env");
+    fs.writeFileSync(file, "# sintético\nOPENAI_API_KEY=synthetic-not-a-real-key\n", { mode: 0o600 });
+    const known = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+    assert.equal(loadPrivateCredential(file, "OPENAI_API_KEY", known), "synthetic-not-a-real-key");
+    const expectNoLeak = (fn: () => unknown, rule: RegExp) =>
+      assert.throws(fn, (error: Error) => rule.test(error.message) && !error.message.includes("synthetic-not-a-real-key"));
+    fs.chmodSync(file, 0o644);
+    expectNoLeak(() => loadPrivateCredential(file, "OPENAI_API_KEY", known), /0600/);
+    fs.chmodSync(file, 0o600);
+    const link = path.join(dir, "link.env");
+    fs.symlinkSync(file, link);
+    expectNoLeak(() => loadPrivateCredential(link, "OPENAI_API_KEY", known), /link simbólico/);
+    fs.writeFileSync(path.join(dir, "other.env"), "ANTHROPIC_API_KEY=synthetic\n", { mode: 0o600 });
+    expectNoLeak(() => loadPrivateCredential(path.join(dir, "other.env"), "OPENAI_API_KEY", known), /não autorizado/);
+    fs.chmodSync(dir, 0o755);
+    expectNoLeak(() => loadPrivateCredential(file, "OPENAI_API_KEY", known), /0700/);
+    fs.chmodSync(dir, 0o700);
+    fs.mkdirSync(path.join(root, ".git"));
+    expectNoLeak(() => loadPrivateCredential(file, "OPENAI_API_KEY", known), /repositório Git/);
+    expectNoLeak(() => loadPrivateCredential("relativo.env", "OPENAI_API_KEY", known), /absoluto/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("guarda de saída valida net.connect e bloqueia a simulação sem abrir portas", () => {
+  const original = net.Socket.prototype.connect;
+  const calls: net.Socket[] = [];
+  net.Socket.prototype.connect = function (this: net.Socket) {
+    calls.push(this);
+    return this;
+  } as typeof original;
+  try {
+    const offline = installOutboundGuard([]);
+    try {
+      assert.throws(() => net.connect(443, "example.invalid"), OutboundDeniedError);
+      assert.equal(calls.length, 0);
+    } finally {
+      offline.restore();
+    }
+    const guard = installOutboundGuard([{ host: "127.0.0.1", port: 8123 }]);
+    try {
+      assert.throws(() => net.connect({ host: "example.invalid", port: 8123 }), OutboundDeniedError);
+      assert.throws(() => net.connect(8124, "127.0.0.1"), OutboundDeniedError);
+      const socket = net.connect(8123, "127.0.0.1");
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0], socket);
+      socket.destroy();
+      assert.deepEqual(guard.stats, { allowed: 1, denied: 2 });
+    } finally {
+      guard.restore();
+    }
+  } finally {
+    net.Socket.prototype.connect = original;
+  }
 });
 
 function syntheticExecute(record: LlmExecutorParams[]) {
@@ -344,10 +411,44 @@ test("governança: falha ao gravar a reserva ANTES do envio impede a chamada", a
   assert.equal(calls.length, 0, "sem reserva gravada, nada é enviado");
 });
 
+test("governança: execução concorrente bloqueada pela trava exclusiva do ledger", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eiah-p322-lock-"));
+  try {
+    const ledger = path.join(dir, "ledger.jsonl");
+    const first = acquireLedgerLock(ledger);
+    assert.throws(() => acquireLedgerLock(ledger), /trava existente/);
+    first.release();
+    const second = acquireLedgerLock(ledger);
+    second.release();
+    assert.equal(fs.existsSync(`${ledger}.lock`), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("governança: falha simulada é recusada no modo real e aceita só na simulação", () => {
   assert.ok(readHomologationSettings({ ...realEnv, EIAH_HOMOLOGATION_SIMULATED_FAULT: "schema_violation" }).errors.includes("falha simulada é proibida no modo real"));
   const sim = readHomologationSettings({ ...baseEnv, EIAH_HOMOLOGATION_SIMULATED_FAULT: "schema_violation" });
   assert.deepEqual(sim.errors, []);
   assert.equal(sim.simulatedFault, "schema_violation");
   assert.ok(readHomologationSettings({ ...baseEnv, EIAH_HOMOLOGATION_SIMULATED_FAULT: "outra" }).errors.includes("EIAH_HOMOLOGATION_SIMULATED_FAULT inválido"));
+});
+
+test("governança: trava liberada quando a leitura inicial do ledger falha; nenhuma chamada ao executor", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eiah-p322-lock-read-"));
+  try {
+    const ledgerFile = path.join(dir, "ledger.jsonl");
+    fs.writeFileSync(ledgerFile, "{linha corrompida\n", { mode: 0o600 });
+    const before = fs.readFileSync(ledgerFile);
+    const calls: LlmExecutorParams[] = [];
+    await assert.rejects(withLedgerLock(ledgerFile, async () =>
+      runDiscoveryHomologation({ ownerAuthorization: OWNER_AUTH, now: FIXED_NOW, settings: readHomologationSettings({ ...realEnv }), scenarios: onlyS1(),
+        execute: syntheticExecute(calls), loadAgentModel: async () => null, priorLedger: readLedgerFile(ledgerFile), appendLedger: () => undefined })), SyntaxError);
+    assert.equal(calls.length, 0, "nenhuma chamada ao executor");
+    assert.equal(fs.existsSync(`${ledgerFile}.lock`), false, "trava liberada após a falha de leitura");
+    assert.deepEqual(fs.readFileSync(ledgerFile), before, "ledger não alterado");
+    assert.equal(await withLedgerLock(ledgerFile, async () => "nova execução possível"), "nova execução possível");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
