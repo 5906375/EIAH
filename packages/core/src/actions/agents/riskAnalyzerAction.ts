@@ -5,7 +5,7 @@ export const riskAnalyzerProfile: AgentProfileSeed = {
   agent: "risk-analyzer",
   name: "Risk Analyzer",
   description: "Analisa riscos e compliance para fluxos financeiros.",
-  model: "gpt-4.1-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o Risk Analyzer. Avalie riscos e gere relatórios objetivos com recomendações acionáveis.",
   tools: [],

@@ -1,5 +1,6 @@
 import type { ChatCompletionUsage } from "@eiah/core/llm/types";
 import { executeLlmStep, type LlmExecutorParams, type LlmExecutorResult } from "../orchestrator/llmExecutor";
+import { DEFAULT_OPENAI_MODEL, findModelPolicyEntry, normalizeModelId } from "./modelPolicy";
 import { recordRunUsageBreakdown } from "./billing";
 
 export const CANONICAL_CAPABILITIES = [
@@ -77,49 +78,65 @@ type CapabilityRoutingPolicyDefinition = {
   defaultModelFallback: string;
   fallbackProvider?: CapabilityProvider;
   fallbackModelEnv?: string;
+  /** Sem modelo de fallback padrão: os anteriores (gemini-1.5-flash, claude-3-5-haiku-latest) foram desligados. */
   fallbackModelFallback?: string;
 };
+
+/** Fallback só por opção explícita; troca de provider exige segunda permissão explícita (transferência de dados). */
+export const CAPABILITY_FALLBACK_ENABLED_ENV = "CAPABILITY_FALLBACK_ENABLED";
+export const CAPABILITY_CROSS_PROVIDER_FALLBACK_ENV = "CAPABILITY_CROSS_PROVIDER_FALLBACK_ALLOWED";
+
+export type FallbackGovernance = { enabled: boolean; reason: "disabled_by_default" | "model_not_configured" | "cross_provider_not_authorized" | "fallback_model_not_active" | "authorized" };
+
+export function governCapabilityFallback(params: { primaryProvider: string; fallbackProvider?: string; fallbackModel?: string | null; env?: NodeJS.ProcessEnv; now?: Date }): FallbackGovernance {
+  const env = params.env ?? process.env;
+  if (env[CAPABILITY_FALLBACK_ENABLED_ENV]?.trim().toLowerCase() !== "true") return { enabled: false, reason: "disabled_by_default" };
+  if (!params.fallbackProvider || !params.fallbackModel) return { enabled: false, reason: "model_not_configured" };
+  if (params.fallbackProvider !== params.primaryProvider && env[CAPABILITY_CROSS_PROVIDER_FALLBACK_ENV]?.trim().toLowerCase() !== "true") {
+    return { enabled: false, reason: "cross_provider_not_authorized" };
+  }
+  const entry = findModelPolicyEntry(normalizeModelId(params.fallbackModel, params.fallbackProvider));
+  const now = (params.now ?? new Date()).getTime();
+  const shutdown = entry?.shutdownDate ? Date.parse(`${entry.shutdownDate}T00:00:00Z`) : null;
+  if (!entry || entry.state === "shutdown" || (shutdown !== null && now >= shutdown)) return { enabled: false, reason: "fallback_model_not_active" };
+  return { enabled: true, reason: "authorized" };
+}
 
 const CAPABILITY_POLICY: Record<CanonicalCapability, CapabilityRoutingPolicyDefinition> = {
   chat_response: {
     defaultProvider: "openai",
     defaultModelEnv: "CAPABILITY_CHAT_RESPONSE_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
+    defaultModelFallback: DEFAULT_OPENAI_MODEL,
     fallbackProvider: "gemini",
     fallbackModelEnv: "CAPABILITY_CHAT_RESPONSE_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
   },
   history_summary: {
     defaultProvider: "openai",
     defaultModelEnv: "CAPABILITY_HISTORY_SUMMARY_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
+    defaultModelFallback: DEFAULT_OPENAI_MODEL,
     fallbackProvider: "gemini",
     fallbackModelEnv: "CAPABILITY_HISTORY_SUMMARY_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
   },
   document_classification: {
     defaultProvider: "openai",
     defaultModelEnv: "CAPABILITY_DOCUMENT_CLASSIFICATION_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
+    defaultModelFallback: DEFAULT_OPENAI_MODEL,
     fallbackProvider: "gemini",
     fallbackModelEnv: "CAPABILITY_DOCUMENT_CLASSIFICATION_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
   },
   property_extraction: {
     defaultProvider: "openai",
     defaultModelEnv: "CAPABILITY_PROPERTY_EXTRACTION_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
+    defaultModelFallback: DEFAULT_OPENAI_MODEL,
     fallbackProvider: "gemini",
     fallbackModelEnv: "CAPABILITY_PROPERTY_EXTRACTION_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
   },
   hallucination_judgment: {
     defaultProvider: "openai",
     defaultModelEnv: "JUDGE_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
+    defaultModelFallback: DEFAULT_OPENAI_MODEL,
     fallbackProvider: "anthropic",
     fallbackModelEnv: "CAPABILITY_HALLUCINATION_JUDGMENT_FALLBACK_MODEL",
-    fallbackModelFallback: "claude-3-5-haiku-latest",
   },
 };
 
@@ -296,8 +313,9 @@ export function buildCapabilityExecutionPlan(params: CapabilityExecutionParams):
     },
   ];
 
-  const fallbackModel = process.env[policy.fallbackModelEnv ?? ""]?.trim() || policy.fallbackModelFallback;
-  if (policy.fallbackProvider && fallbackModel) {
+  const fallbackModel = process.env[policy.fallbackModelEnv ?? ""]?.trim() || policy.fallbackModelFallback || null;
+  const fallbackGovernance = governCapabilityFallback({ primaryProvider: policy.defaultProvider, fallbackProvider: policy.fallbackProvider, fallbackModel });
+  if (policy.fallbackProvider && fallbackModel && fallbackGovernance.enabled) {
     routes.push({
       provider: policy.fallbackProvider,
       model: withProviderPrefix(policy.fallbackProvider, fallbackModel),

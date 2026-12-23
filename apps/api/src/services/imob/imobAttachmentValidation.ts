@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_OPENAI_MODEL, resolveDirectResponsesModel } from "../modelPolicy";
 import { loadStoredObject } from "../storage";
 import {
   IMOB_IDENTITY_ATTACHMENT_VALIDATION_CONTRACT,
@@ -390,7 +391,12 @@ async function extractIdentityFromProvider(documents: ProviderDocumentInput[]): 
     return buildUnsupportedIdentity(["Nenhum arquivo elegível foi enviado para validação multimodal."]);
   }
 
-  const model = process.env.IMOB_DOCUMENT_VALIDATION_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
+  const model = process.env.IMOB_DOCUMENT_VALIDATION_MODEL?.trim() || process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
+  // Etapa 2: política canônica antes do envio (entrada de imagem e saída estruturada exigidas); recusa => indisponível.
+  const settings = resolveDirectResponsesModel(model, new Date(), { structuredOutputs: true, imageInput: true });
+  if (!settings.ok) {
+    return buildUnsupportedIdentity([`Validação visual indisponível: modelo recusado pela política (${settings.code}).`]);
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DOCUMENT_VALIDATION_TIMEOUT_MS);
 
@@ -430,7 +436,8 @@ async function extractIdentityFromProvider(documents: ProviderDocumentInput[]): 
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model,
+        model: settings.model,
+        ...(settings.reasoning ? { reasoning: settings.reasoning } : {}),
         input: [
           {
             role: "developer",

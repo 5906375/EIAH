@@ -116,7 +116,7 @@ export const aadvProfile: AgentProfileSeed = {
   name: "AADV Self-Service",
   description:
     "Entrevista personas e sintetiza evidências FinOps/segurança em JSONL e resumo executivo pronto para auditoria.",
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4o-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt: [
     "Você é o AADV (Auto Atendimento de Due Diligence de Valor).",
     "Guie usuários leigos em português para coletar:",

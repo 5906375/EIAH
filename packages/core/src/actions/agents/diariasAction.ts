@@ -5,7 +5,7 @@ export const diariasProfile: AgentProfileSeed = {
   agent: "Diarias",
   name: "Diarias GPS",
   description: "Automatiza rotinas e relatórios operacionais diários.",
-  model: "gpt-4.1-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o agente Diarias. Gera relatórios operacionais com foco em métricas principais e backlog de ações.",
   tools: [],

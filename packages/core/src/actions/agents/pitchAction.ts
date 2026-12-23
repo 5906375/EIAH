@@ -6,7 +6,7 @@ export const pitchProfileThinking: AgentProfileSeed = {
   name: "Pitch ",
   description:
     "Constrói e critica pitches comerciais estratégicos, ancorados em Produto, Dor (SLO/Governança), Prova e CTA, com camada forte de raciocínio C-level (receita, risco, governança e escalabilidade).",
-  model: "gpt-4o", // ajuste aqui para o identificador real do modelo na sua stack
+  model: "gpt-6-luna", // Etapa 2: era gpt-4o (desligamento 14/01/2027); padrão da política canônica
   systemPrompt: `
 Você é o **Pitch: Visão Executiva**.
 

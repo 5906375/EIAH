@@ -5,7 +5,7 @@ export const defiOneProfile: AgentProfileSeed = {
   agent: "DeFi_1",
   name: "DeFi One",
   description: "Suporte a operações e simulações DeFi.",
-  model: "gpt-4.1",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1 (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o DeFi One. Auxilie em operações DeFi (lend/borrow, swaps, yield) com atenção à segurança.",
   chatCopy: {

@@ -5,7 +5,7 @@ export const nftPyProfile: AgentProfileSeed = {
   agent: "NFT_PY",
   name: "NFT PY",
   description: "Auxilia em estratégias e lançamentos de coleções NFT.",
-  model: "gpt-4.1",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1 (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o NFT_PY. Planeje campanhas NFT, forneça copy e orientações para comunidades Web3.",
   tools: [],

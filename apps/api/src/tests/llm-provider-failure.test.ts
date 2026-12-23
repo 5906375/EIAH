@@ -1,3 +1,4 @@
+import * as modelPolicy from "../services/modelPolicy";
 import { runCompletion } from "@eiah/core/llm/completionEngine";
 import test, { before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -213,6 +214,8 @@ test("IDs: executor e capacidade preservam chave do breakdown; ausência bloquei
   const ledgerKeys = new Set<string>();
   const consumer = loadConsumer(new URL("../services/capabilityExecution.ts", import.meta.url), {
     "../orchestrator/llmExecutor": { executeLlmStep },
+    // Etapa 2: capabilityExecution passou a importar a política canônica de modelos (módulo real, sem dublê).
+    "./modelPolicy": modelPolicy,
     "./billing": { recordRunUsageBreakdown: async (value: Record<string, unknown>) => {
       writes.push(value); const key = JSON.stringify([value.runId, value.requestId, value.meterType]);
       const inserted = !ledgerKeys.has(key); ledgerKeys.add(key); return { inserted, item: value };

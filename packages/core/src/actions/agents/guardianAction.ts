@@ -202,7 +202,8 @@ export const guardianProfile: AgentProfileSeed = {
   name: "Guardian",
   description:
     "Registros probatórios com compliance LGPD e verificabilidade pública.",
-  model: process.env.GUARDIAN_MODEL ?? "gpt-4.1",
+  // Etapa 2: padrão pela política canônica (era gpt-4.1, desligamento 14/01/2027); override por GUARDIAN_MODEL preservado.
+  model: process.env.GUARDIAN_MODEL ?? "gpt-6-luna",
   systemPrompt: guardianPrompt,
   tools: [
     {

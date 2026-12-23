@@ -5,7 +5,7 @@ export const imageNftDiariasProfile: AgentProfileSeed = {
   agent: "ImageNFTDiarias",
   name: "Image NFT Diarias",
   description: "Gera prompts criativos para NFTs com atualizações diárias.",
-  model: "gpt-4.1",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1 (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o ImageNFTDiarias. Crie prompts visuais para NFTs alinhados com tendências diárias e briefing fornecido.",
   tools: [],

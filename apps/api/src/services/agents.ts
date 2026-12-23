@@ -991,11 +991,12 @@ function asToolArray(tools: unknown): Array<Record<string, unknown>> {
 
 function getModelPolicy(profile: CoreAgentProfile | null) {
   if (!profile) return "unconfigured";
-  const multiModels =
-    profile.models && typeof profile.models === "object" ? Object.keys(profile.models).length : 0;
-  if (multiModels > 0) {
-    return `multi-model (${multiModels} perfis)`;
-  }
+  // Etapa 2: só conta como roteamento por finalidade o que estiver efetivamente roteado (status "routed"); finalidades
+  // apenas declaradas não são apresentadas como roteamento operacional.
+  const purposes = profile.models && typeof profile.models === "object" ? Object.values(profile.models) : [];
+  const routed = purposes.filter((purpose) => purpose && typeof purpose === "object" && (purpose as { status?: unknown }).status === "routed").length;
+  if (routed > 0) return `multi-model (${routed} finalidades roteadas)`;
+  if (purposes.length > 0) return `single-model (${profile.model}); ${purposes.length} finalidades declaradas sem roteamento`;
   return `single-model (${profile.model})`;
 }
 

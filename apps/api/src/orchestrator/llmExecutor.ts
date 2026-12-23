@@ -1,4 +1,5 @@
 import { runCompletion } from "@eiah/core/llm/completionEngine";
+import { resolveModelForExecution } from "../services/modelPolicy";
 import { createLogger } from "@eiah/core/logging/logger";
 import { llmFailureDiagnostic, llmDiagnosticIdentifier, type LLMInternalStage } from "@eiah/core/llm/LLMProviderError";
 import { llmRegistry } from "@eiah/core/llm/LLMRegistry";
@@ -266,6 +267,23 @@ export async function executeLlmStep({
       const excluded = (caps?.structuredOutputsUnsupportedModelPrefixes ?? []).some((prefix) => bareModel.startsWith(prefix));
       if (!caps?.structuredOutputs.includes("json_schema_strict") || excluded) throw new StructuredOutputUnsupportedError(provider.name);
     }
+    // Etapa 2: política canônica de modelos ANTES do envio (sem troca silenciosa de modelo/provider). Modelo governado
+    // fora da política, desligado ou de escalonamento não autorizado => erro controlado; padrão técnico do modelo
+    // (ex.: reasoning "none" no gpt-6-luna => corpo moderno sem amostragem) aplicado quando a chamada não define o seu.
+    const metadataProvider = typeof metadata?.provider === "string" && metadata.provider.trim() ? metadata.provider.trim() : undefined;
+    const policy = resolveModelForExecution({
+      model: profile.model.includes(":") || !metadataProvider ? profile.model : `${metadataProvider}:${profile.model}`,
+      now: new Date(),
+      reasoningEffort: profile.reasoningEffort,
+      escalationAuthorized: metadata?.modelEscalationAuthorized === true,
+      requiredCapabilities: { structuredOutputs: Boolean(responseFormat?.required) },
+    });
+    // Provider governado: decisão explícita da política (null/ausente => padrão do modelo ou campo ausente).
+    // Provider não governado (sintético de teste): repassa só valor definido e não nulo, como antes.
+    const effectiveReasoningEffort = "unmanaged" in policy
+      ? (profile.reasoningEffort ?? undefined)
+      : policy.reasoning.value;
+    if (!("unmanaged" in policy) && policy.warnings.length > 0) diagnosticLogger?.warn({ stage, warnings: policy.warnings }, "llm.model_policy.warning");
     stage = "prompt_preparation";
 
     const maskingEnabled = shouldMask(profile.knowledgePolicy, metadata);
@@ -303,7 +321,7 @@ export async function executeLlmStep({
       ...(retries !== undefined ? { retries } : {}),
       messages,
       maxTokens: profile.maxTokens,
-      ...(profile.reasoningEffort !== undefined ? { reasoningEffort: profile.reasoningEffort } : {}),
+      ...(effectiveReasoningEffort !== undefined ? { reasoningEffort: effectiveReasoningEffort } : {}),
       ...(responseFormat !== undefined ? { responseFormat } : {}),
       temperature: undefined,
       metadata: sanitizedMetadata,

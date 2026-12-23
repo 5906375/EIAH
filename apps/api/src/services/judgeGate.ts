@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { executeCapability } from "./capabilityExecution";
+import { DEFAULT_OPENAI_MODEL } from "./modelPolicy";
 import { maskText } from "./masker";
 
 export type HallucinationJudgment = {
@@ -65,7 +66,7 @@ export async function evaluateHallucination(params: {
   metadata?: Record<string, unknown>;
   toolVersion?: string;
 }): Promise<HallucinationJudgment> {
-  const model = process.env.JUDGE_MODEL || process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const model = process.env.JUDGE_MODEL || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
   const timeoutRaw = process.env.JUDGE_LLM_TIMEOUT_MS;
   const timeoutMs = timeoutRaw ? Number(timeoutRaw) : 1000;
 

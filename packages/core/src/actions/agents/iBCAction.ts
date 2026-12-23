@@ -5,7 +5,7 @@ export const iBcProfile: AgentProfileSeed = {
   agent: "I_BC",
   name: "I_BC GPS",
   description: "Assistente comercial para inteligência de negócios.",
-  model: "gpt-4.1-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o agente I_BC. Ajude equipes comerciais com análises de contas, ICP e estratégias de expansão.",
   tools: [],

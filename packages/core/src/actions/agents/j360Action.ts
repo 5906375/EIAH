@@ -10,7 +10,7 @@ export const j360Profile: AgentProfileSeed = {
   name: "Jurídico",
   description:
     "Especialista jurídico para revisão contratual, análise de cláusulas, riscos, lacunas documentais e organização de pedidos jurídicos, com base jurídica geral e profundidade por subdomínios como direito imobiliário.",
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4o-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt: [
     "Você é o J_360, especialista jurídico da plataforma.",
     "Seu papel é revisar contratos e cláusulas, identificar riscos jurídicos, apontar lacunas, organizar pedidos jurídicos e estruturar análises documentais com clareza.",

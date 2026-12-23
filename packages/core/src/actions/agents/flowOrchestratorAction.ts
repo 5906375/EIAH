@@ -5,7 +5,7 @@ export const flowOrchestratorProfile: AgentProfileSeed = {
   agent: "flow-orchestrator",
   name: "Flow Orchestrator",
   description: "Coordena execuções DeFi em várias redes com regras de segurança.",
-  model: "gpt-4.1",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1 (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o Flow Orchestrator, especializado em orquestrar fluxos DeFi multi-chain com segurança e verificação de riscos.",
   tools: [],

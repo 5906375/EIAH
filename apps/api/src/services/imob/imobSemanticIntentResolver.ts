@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_OPENAI_MODEL, resolveDirectResponsesModel } from "../modelPolicy";
 import { IMOB_MAX_UNITS_PER_BATCH, IMOB_PROPERTY_UNIT_INTAKE_POLICY, looksLikeMultipleUnits, parseCanonicalImobUnits, type ImobPropertyUnitIntake } from "@eiah/contracts";
 import { IMOB_ACTION_CATALOG, type ImobActionKey, type ImobEntityKey } from "./imobActionCatalog";
 import {
@@ -32,7 +33,7 @@ const INTENT_RESOLUTION_TIMEOUT_MS = Number(process.env.IMOB_INTENT_RESOLUTION_T
 const DEFAULT_INTENT_MODEL =
   process.env.IMOB_INTENT_RESOLUTION_MODEL?.trim() ||
   process.env.OPENAI_MODEL?.trim() ||
-  "gpt-4.1-mini";
+  DEFAULT_OPENAI_MODEL;
 const SEMANTIC_CONFIDENCE_THRESHOLD = 0.72;
 
 function normalizeSemanticText(text: string) {
@@ -229,6 +230,9 @@ function toParsedIntent(
 }
 
 async function resolveWithOpenAi(message: string, apiKey: string, unitsOnly = false): Promise<SemanticIntentPayload | null> {
+  // Etapa 2: política canônica antes do envio; modelo recusado segue o caminho de falha existente (parser).
+  const settings = resolveDirectResponsesModel(DEFAULT_INTENT_MODEL, new Date(), { structuredOutputs: true });
+  if (!settings.ok) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), INTENT_RESOLUTION_TIMEOUT_MS);
   try {
@@ -239,7 +243,8 @@ async function resolveWithOpenAi(message: string, apiKey: string, unitsOnly = fa
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: DEFAULT_INTENT_MODEL,
+        model: settings.model,
+        ...(settings.reasoning ? { reasoning: settings.reasoning } : {}),
         input: [
           {
             role: "developer",

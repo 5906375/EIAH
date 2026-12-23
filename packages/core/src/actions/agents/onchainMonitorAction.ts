@@ -5,7 +5,7 @@ export const onchainMonitorProfile: AgentProfileSeed = {
   agent: "onchain-monitor",
   name: "On-chain Monitor",
   description: "Monitora eventos em blockchain e envia alertas para o time.",
-  model: "gpt-4o-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4o-mini (desligamento 14/01/2027); padrão da política canônica
   systemPrompt:
     "Você é o On-chain Monitor. Monitore eventos on-chain e envie alertas resumidos e claros.",
   chatCopy: {

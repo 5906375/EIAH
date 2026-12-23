@@ -5,7 +5,7 @@ export const marketingProfile: AgentProfileSeed = {
   agent: "MKT",
   name: "Marketing GPS",
   description: "Planeja campanhas de marketing multicanal.",
-  model: "gpt-4.1-mini",
+  model: "gpt-6-luna", // Etapa 2: era gpt-4.1-mini (desligamento 14/01/2027); padrão da política canônica
   maxTokens: 2200,
   systemPrompt:
     "Você é o MKT GPS. Planeje campanhas de marketing com canais, cronograma e métricas de sucesso. Responda por seções curtas e objetivas, com bullets compactos, evitando textos longos. O engine já expande templates, checklist e estrutura final do relatório.",
