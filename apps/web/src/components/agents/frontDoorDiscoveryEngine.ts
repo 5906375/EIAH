@@ -11,6 +11,8 @@ import {
 } from "@eiah/contracts";
 import { listPublicProductTaxonomyByClass } from "@eiah/core/taxonomy/publicProductTaxonomy";
 import { apiFrontDoorDiscovery } from "@/lib/api";
+import { buildProposalCostReductionReply, buildProposalUsagePromptReply } from "./proposalCopy";
+import { buildProposalQuickReplies } from "./proposalQuickReplies";
 import {
   DISCOVERY_GAPS,
   DISCOVERY_MAX_CLARIFICATIONS,
@@ -20,6 +22,8 @@ import {
   DISCOVERY_SEGMENT_GAPS,
   DISCOVERY_SEGMENT_LABELS,
   EIAH_DISCOVERY_COPY,
+  DISCOVERY_COST_SCOPE_CHOICES,
+  type DiscoveryCostScope,
   EIAH_SOLUTION_CATALOG,
   SOLUTION_STATE_LABELS,
   normalizeAgentKeyForDiscovery,
@@ -47,6 +51,8 @@ export type FrontDoorDiscoverySnapshot = {
   clarifications: number;
   /** Observabilidade sanitizada (sem prompt, texto ou credencial). */
   model?: { provider: string | null; modelUsed: string | null; completionId: string | null } | null;
+  /** Escopo de custos CONFIRMADO pelo usuário (entrada canônica); estado do engine, fora do contrato semântico. */
+  costScope?: DiscoveryCostScope | null;
 };
 
 export type FrontDoorDiscoveryRequestPayload<D> = {
@@ -56,6 +62,10 @@ export type FrontDoorDiscoveryRequestPayload<D> = {
   facts: DiscoveryAccessFacts;
   /** Área escolhida por chip canônico: atualiza o perfil sem modelo. */
   canonicalSegment?: DiscoverySegment;
+  /** Escopo de custos escolhido por opção canônica neste turno. */
+  canonicalCostScope?: DiscoveryCostScope;
+  /** Escopo de custos já confirmado em turno anterior (snapshot aberto). */
+  confirmedCostScope?: DiscoveryCostScope | null;
   /** Decisão do roteamento determinístico existente; restaurada quando o modelo indica página, proposta, especialista ou execução. */
   deterministicDecision: D | null;
 };
@@ -134,7 +144,9 @@ export type FrontDoorDiscoveryGateInput = {
   previousDiscovery: FrontDoorDiscoverySnapshot | null | undefined;
 };
 
-export type FrontDoorDiscoveryGateResult = { claim: false } | { claim: true; reason: "open_discovery" | "generic_local" | "incidental_route"; canonicalSegment?: DiscoverySegment };
+export type FrontDoorDiscoveryGateResult =
+  | { claim: false }
+  | { claim: true; reason: "open_discovery" | "generic_local" | "incidental_route"; canonicalSegment?: DiscoverySegment; canonicalCostScope?: DiscoveryCostScope };
 
 /**
  * Gate ESTRUTURAL: não reconhece profissões por palavra-chave. Uma mensagem de texto livre vai ao intake semântico quando
@@ -148,6 +160,8 @@ export function resolveFrontDoorDiscoveryGate(params: FrontDoorDiscoveryGateInpu
   if (!text) return { claim: false };
   const canonical = DISCOVERY_SEGMENT_CHOICES.find((choice) => choice.label === text);
   if (canonical && params.previousDiscovery?.status === "open") return { claim: true, reason: "open_discovery", canonicalSegment: canonical.segment };
+  const costChoice = DISCOVERY_COST_SCOPE_CHOICES.find((choice) => choice.label === text);
+  if (costChoice && params.previousDiscovery?.status === "open") return { claim: true, reason: "open_discovery", canonicalCostScope: costChoice.scope };
   if (params.exactTutorIntent || params.explicitSpecialistRequest || isExplicitNavigationOrRequest(text)) return { claim: false };
   if (params.previousDiscovery?.status === "open") return { claim: true, reason: "open_discovery" };
   const kind = params.localDecisionKind;
@@ -296,6 +310,30 @@ export function composeDiscoveryRecommendation(profile: FrontDoorDiscoveryProfil
   ].join("\n");
 }
 
+/**
+ * Escopo de uma redução de custos a partir da interpretação validada. LIMITAÇÃO DO CONTRATO: não há campo de escopo
+ * de custos; segmento, profissão, atividade e o texto livre de `needs` NÃO bastam para afirmar custos do negócio
+ * (seriam suposição). "business" só quando: escolha confirmada, OU intenção de descoberta, desfecho interpretado, sem
+ * pedido de esclarecimento E outro objetivo profissional canônico junto de cost_reduction (ex.: importação,
+ * faturamento, operação imobiliária). commercial_question + cost_reduction é contraditório pelo contrato => ambíguo.
+ */
+/** Objetivos que não indicam operação do negócio: o próprio cost_reduction, uso da plataforma e "outro". */
+const NON_PROFESSIONAL_OBJECTIVES = new Set<DiscoveryObjective>(["cost_reduction", "platform_usage", "other"]);
+
+export function resolveCostScope(params: {
+  interpretation: { intent: string; needsClarification: boolean } | null;
+  outcome: FrontDoorDiscoveryOutcome;
+  profile: FrontDoorDiscoveryProfile;
+  confirmed: DiscoveryCostScope | null;
+}): DiscoveryCostScope | "ambiguous" {
+  if (params.confirmed) return params.confirmed;
+  const interpretation = params.interpretation;
+  if (!interpretation || params.outcome !== "interpreted" || interpretation.needsClarification) return "ambiguous";
+  if (interpretation.intent !== "solution_discovery") return "ambiguous";
+  const professionalObjective = params.profile.objectives.some((objective) => !NON_PROFESSIONAL_OBJECTIVES.has(objective));
+  return professionalObjective ? "business" : "ambiguous";
+}
+
 function composeClarification(profile: FrontDoorDiscoveryProfile) {
   const question = profile.segment === "undeclared" && !profile.profession && !profile.activity ? EIAH_DISCOVERY_COPY.askSegment : EIAH_DISCOVERY_COPY.askObjective;
   return [EIAH_DISCOVERY_COPY.clarifyIntro, "", question].join("\n");
@@ -369,12 +407,39 @@ export async function enrichLauncherDecisionWithFrontDoorDiscovery<D extends Dis
     frontDoorDiscovery: snapshot,
   });
 
+  const confirmedCostScope = request.confirmedCostScope ?? null;
+  // Resposta comercial canônica (sem run, sem contratação): discovery encerrada; o fluxo comercial existente coleta uso.
+  const finishCommercial = (content: string, profile: FrontDoorDiscoveryProfile, costScope: DiscoveryCostScope | null,
+    model: FrontDoorDiscoverySnapshot["model"], source: FrontDoorDiscoverySource): D =>
+    finish(`${content}\n\n${EIAH_DISCOVERY_COPY.noExecution}`,
+      { status: "closed", profile, source, outcome: "route_existing", clarifications: request.clarifications, model, costScope },
+      [...buildProposalQuickReplies({ proposalDomain: "saas", conversationStage: "proposal_collecting_usage" })]);
+  // Esclarecimento do escopo de custos com limite: esgotado => opções explícitas, sem recomendação (sem laço).
+  const finishCostScope = (profile: FrontDoorDiscoveryProfile, model: FrontDoorDiscoverySnapshot["model"]): D => {
+    const replies = DISCOVERY_COST_SCOPE_CHOICES.map((choice) => choice.label);
+    if (request.clarifications >= DISCOVERY_MAX_CLARIFICATIONS) {
+      return finish(EIAH_DISCOVERY_COPY.costScopeExhausted, { status: "open", profile, source: "model", outcome: "clarify", clarifications: request.clarifications, model, costScope: null }, replies);
+    }
+    return finish(EIAH_DISCOVERY_COPY.costScopeClarification, { status: "open", profile, source: "model", outcome: "clarify", clarifications: request.clarifications + 1, model, costScope: null }, replies);
+  };
+
   // Entrada canônica (chip de área): atualiza o perfil sem modelo, declarando a origem.
   if (request.canonicalSegment) {
     const profile: FrontDoorDiscoveryProfile = { ...(previous ?? EMPTY_DISCOVERY_PROFILE), segment: request.canonicalSegment, turns: Math.min((previous?.turns ?? 0) + 1, 5) };
     return finish(
       composeDiscoveryRecommendation(profile, facts, "canonical"),
       { status: "open", profile, source: "canonical", outcome: "interpreted", clarifications: request.clarifications },
+      recommendationReplies(),
+    );
+  }
+
+  // Escopo de custos escolhido por opção canônica: resolve sem modelo, preservando o perfil já confirmado.
+  if (request.canonicalCostScope) {
+    const profile: FrontDoorDiscoveryProfile = { ...(previous ?? EMPTY_DISCOVERY_PROFILE), turns: Math.min((previous?.turns ?? 0) + 1, 5) };
+    if (request.canonicalCostScope === "eiah_subscription") return finishCommercial(buildProposalCostReductionReply(), profile, "eiah_subscription", null, "canonical");
+    return finish(
+      composeDiscoveryRecommendation(profile, facts, "canonical"),
+      { status: "open", profile, source: "canonical", outcome: "interpreted", clarifications: request.clarifications, costScope: "business" },
       recommendationReplies(),
     );
   }
@@ -386,7 +451,21 @@ export async function enrichLauncherDecisionWithFrontDoorDiscovery<D extends Dis
     // O modelo classificou como página, proposta da EIAH, especialista, execução ou troca de assunto: volta ao roteamento
     // determinístico que já existia. O modelo não autoriza nada; quem governa é o fluxo existente.
     const restored = request.deterministicDecision as D | null;
-    if (!restored) return null;
+    // Etapa 1: decisão nula não concede autoridade. Sem decisão determinística, a conversa esclarece (sem run).
+    if (!restored) {
+      const current = previous ?? EMPTY_DISCOVERY_PROFILE;
+      // commercial_question é, pelo contrato canônico, pergunta sobre planos/preços DA EIAH; custos do negócio são
+      // objetivo profissional. commercial_question + cost_reduction é contraditório: sem escopo confirmado, esclarece.
+      if (result.interpretation?.intent === "commercial_question") {
+        if (result.interpretation.objectives.includes("cost_reduction")) {
+          if (confirmedCostScope === "eiah_subscription") return finishCommercial(buildProposalCostReductionReply(), current, "eiah_subscription", model, "model");
+          return finishCostScope(current, model);
+        }
+        return finishCommercial(buildProposalUsagePromptReply({ missingUsers: true, missingRuns: true }), current, confirmedCostScope, model, "model");
+      }
+      return finish(EIAH_DISCOVERY_COPY.unresolvedRoute, { status: "open", profile: current, source: "model", outcome: "clarify", clarifications: request.clarifications, model, costScope: confirmedCostScope },
+        [...EIAH_DISCOVERY_COPY.unresolvedRouteReplies]);
+    }
     return { ...restored, frontDoorDiscovery: { status: "closed", profile: previous ?? EMPTY_DISCOVERY_PROFILE, source: "model", outcome: "route_existing", clarifications: request.clarifications, model } } as D;
   }
 
@@ -398,14 +477,22 @@ export async function enrichLauncherDecisionWithFrontDoorDiscovery<D extends Dis
 
   if ((result.outcome === "interpreted" || result.outcome === "clarify") && result.interpretation) {
     const profile = mergeFrontDoorDiscoveryProfile(previous, result.interpretation);
-    const clarifications = result.outcome === "clarify" ? request.clarifications + 1 : request.clarifications;
+    // Teto do contador: depois do limite não há incremento indefinido (turnos seguintes mantêm o mesmo valor).
+    const clarifications = result.outcome === "clarify" ? Math.min(request.clarifications + 1, DISCOVERY_MAX_CLARIFICATIONS + 1) : request.clarifications;
     const exhausted = clarifications > DISCOVERY_MAX_CLARIFICATIONS;
-    if (result.outcome === "interpreted" || (exhausted && hasProfileData(profile))) {
-      return finish(composeDiscoveryRecommendation(profile, facts, "model"), { status: "open", profile, source: "model", outcome: result.outcome, clarifications, model }, recommendationReplies());
+    // Escopo de custos: decidido pela interpretação VALIDADA (intenção, needsClarification, desfecho, objetivos, contexto
+    // estruturado) e pela escolha já confirmada — nunca por palavras da mensagem.
+    if (profile.objectives.includes("cost_reduction")) {
+      const scope = resolveCostScope({ interpretation: result.interpretation, outcome: result.outcome, profile, confirmed: confirmedCostScope });
+      if (scope === "ambiguous") return finishCostScope(profile, model);
+      if (scope === "eiah_subscription") return finishCommercial(buildProposalCostReductionReply(), profile, "eiah_subscription", model, "model");
+    }
+    if (result.outcome === "interpreted") {
+      return finish(composeDiscoveryRecommendation(profile, facts, "model"), { status: "open", profile, source: "model", outcome: result.outcome, clarifications, model, costScope: confirmedCostScope }, recommendationReplies());
     }
     if (exhausted) {
-      // Sem laço de perguntas: depois do limite, orienta sem insistir.
-      return finish(EIAH_DISCOVERY_COPY.fallbackNoProfile, { status: "closed", profile, source: "model", outcome: "clarify", clarifications, model }, segmentReplies());
+      // Limite atingido com ambiguidade não resolvida: opções explícitas, sem recomendação automática nem execução.
+      return finish(EIAH_DISCOVERY_COPY.clarifyExhausted, { status: "open", profile, source: "model", outcome: "clarify", clarifications, model, costScope: confirmedCostScope }, segmentReplies());
     }
     return finish(composeClarification(profile), { status: "open", profile, source: "model", outcome: "clarify", clarifications, model }, profile.segment === "undeclared" ? segmentReplies() : recommendationReplies());
   }

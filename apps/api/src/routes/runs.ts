@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createGovernedRouter } from "../middlewares/asyncHandler";
 import { enforceTenant, TenantAwareRequest } from "../middlewares/enforceTenant";
 import { getAgentProfile, resolveAgentId } from "../services/agents";
-import { publishRun } from "@eiah/core";
+import { getRegisteredActionDefinitions, publishRun } from "@eiah/core";
 import { evaluateTrustScore, trustScoreAllowsExecution } from "../services/trustScore";
 import { evaluateIntent } from "../services/intentValidator";
 import { createGuardrailLedgerStore } from "../services/guardrailLedgerStore";
@@ -20,12 +20,20 @@ import { getRunArchiveMetadataMap } from "../services/runArchiveService";
 import { getAgentRecommendationState, saveAgentRecommendationState } from "../services/recommendations";
 import { listRunEvents } from "../services/runEvents";
 import { emitRunEvent } from "../services/runEventEmitter";
-import { subscribeToRunEventStream } from "../services/runEventStream";
+import { publishRunEventToStream, subscribeToRunEventStream } from "../services/runEventStream";
 import { buildRunEvidenceBundle } from "../services/evidenceBundle";
 import { requireScope } from "../middlewares/requireScope";
 import { evaluateTenantBillingExecutionGuard } from "../services/tenantBilling";
 import { WorkspaceAgentAssignmentError } from "../services/workspaceAgentAssignments";
 import { inferApprovalStatusFromMetadata, isSimulateMode } from "../services/runApprovalPolicy";
+import {
+  buildRunExecutionBinding,
+  readRunAction,
+  resolveRunApprovalRequirement,
+  runQueueJobId,
+} from "../services/runExecutionAuthority";
+import { approveRun, rejectRun, WORKFLOW_HTTP_STATUS, type ApprovalWorkflowStore } from "../services/runApprovalWorkflow";
+import { readActiveWorkspaceMembershipPermissions } from "../services/workspaceResponsibility";
 import {
   createShadowExecutionSnapshot,
   updateShadowExecutionApprovalByRunId,
@@ -735,6 +743,29 @@ runsRouter.post("/runs", async (req, res) => {
     costGuardEvaluated: true,
   });
 
+  // Etapa 1: exigência de aprovação decidida pela POLÍTICA DO SERVIDOR (ação registrada/criticidade, risco); sinais do
+  // cliente só elevam. Exigida => Run nasce em awaiting_approval, com vínculo (impressão digital) e NÃO é enfileirada.
+  const requestedAction = readRunAction(resolvedMetadata);
+  const approvalRequirement = resolveRunApprovalRequirement({
+    metadata: resolvedMetadata,
+    actionCriticality: requestedAction ? getRegisteredActionDefinitions()[requestedAction]?.criticality ?? null : null,
+  });
+  if (approvalRequirement.required) {
+    resolvedMetadata = {
+      ...(resolvedMetadata && typeof resolvedMetadata === "object" && !Array.isArray(resolvedMetadata) ? resolvedMetadata : {}),
+      executionAuthority: {
+        policyVersion: approvalRequirement.policyVersion,
+        level: approvalRequirement.level,
+        reasons: approvalRequirement.reasons,
+        bindingFingerprint: buildRunExecutionBinding({
+          tenantId: authContext.tenantId, workspaceId: authContext.workspaceId, agent, prompt, metadata: resolvedMetadata,
+        }),
+        approval: null,
+        rejection: null,
+      },
+    };
+  }
+
   let run;
   try {
     run = await createRunRecord({
@@ -743,11 +774,11 @@ runsRouter.post("/runs", async (req, res) => {
       workspaceId: authContext.workspaceId,
       userId: authContext.userId,
       agent,
-      status: "pending",
+      status: approvalRequirement.required ? "awaiting_approval" : "pending",
       request: { prompt, metadata: resolvedMetadata },
       traceId: null,
       finishedAt: null,
-      approvalStatus: inferApprovalStatusFromMetadata(resolvedMetadata),
+      approvalStatus: approvalRequirement.required ? "pending" : "not_required",
       requireCanonicalImobAction: shouldRequireCanonicalImobAction,
     });
   } catch (error) {
@@ -890,6 +921,27 @@ runsRouter.post("/runs", async (req, res) => {
     }
   }
 
+  if (approvalRequirement.required) {
+    // Aprovação obrigatória é BLOQUEANTE: nada é enfileirado nem cobrado antes da aprovação válida.
+    await emitRunEvent({
+      prisma,
+      runId: run.id,
+      tenantId: authContext.tenantId,
+      workspaceId: authContext.workspaceId,
+      userId: authContext.userId,
+      type: "run.awaiting_approval",
+      payload: { agent, level: approvalRequirement.level, reasons: approvalRequirement.reasons, policyVersion: approvalRequirement.policyVersion },
+    });
+    return res.status(202).json({
+      ok: true,
+      data: serializeRun(run),
+      ...(shadowExecution ? { shadowExecutionId: shadowExecution.shadowExecutionId } : {}),
+      queued: false,
+      awaitingApproval: true,
+      approval: { level: approvalRequirement.level, reasons: approvalRequirement.reasons },
+    });
+  }
+
   try {
     await emitRunEvent({
       prisma,
@@ -909,7 +961,7 @@ runsRouter.post("/runs", async (req, res) => {
       agent,
       prompt,
       metadata: resolvedMetadata,
-    });
+    }, { jobId: runQueueJobId(run.id) });
 
     if (req.logger) {
       req.logger.info(
@@ -963,83 +1015,171 @@ runsRouter.post("/runs", async (req, res) => {
   }
 });
 
+function createRunApprovalPrismaStore(prisma: NonNullable<TenantAwareRequest["prisma"]>): ApprovalWorkflowStore {
+  type CreatedRunEvent = Awaited<ReturnType<typeof prisma.runEvent.create>>;
+  const created = new Map<string, CreatedRunEvent>();
+  return {
+    transaction: (work) =>
+      prisma.$transaction(async (tx) =>
+        work({
+          conditionalRunUpdate: async (update) => {
+            const result = await tx.run.updateMany({
+              where: {
+                id: update.runId,
+                tenantId: update.tenantId,
+                workspaceId: update.workspaceId,
+                approvalStatus: update.expect.approvalStatus,
+                status: update.expect.status,
+                updatedAt: update.expect.updatedAt,
+              },
+              data: {
+                approvalStatus: update.data.approvalStatus,
+                status: update.data.status,
+                ...(update.data.approvedBy !== undefined ? { approvedBy: update.data.approvedBy } : {}),
+                ...(update.data.approvedAt ? { approvedAt: update.data.approvedAt } : {}),
+                ...(update.data.finishedAt ? { finishedAt: update.data.finishedAt } : {}),
+                request: update.data.request,
+              },
+            });
+            return result.count;
+          },
+          insertGovernanceLedger: async (entry) => {
+            const { criticalHash, payloadHash } = createGovernanceLedgerHash({
+              tenantId: entry.tenantId,
+              actionType: entry.actionType,
+              idempotencyKey: entry.idempotencyKey,
+            });
+            await tx.guardrailLedger.create({
+              data: { tenantId: entry.tenantId, runId: entry.runId, actionType: entry.actionType, criticalHash, payloadHash },
+            });
+            return criticalHash;
+          },
+          insertRunEvent: async (event) => {
+            const record = await tx.runEvent.create({
+              data: {
+                runId: event.runId,
+                tenantId: event.tenantId,
+                workspaceId: event.workspaceId,
+                userId: event.userId,
+                type: event.type,
+                payload: event.payload,
+                criticalHash: event.criticalHash,
+              },
+            });
+            created.set(record.id, record);
+            return { id: record.id, type: record.type };
+          },
+        })
+      ),
+    readRun: (scope) => getRun({ prisma, id: scope.runId, tenantId: scope.tenantId, workspaceId: scope.workspaceId }),
+    readPermissions: (scope) => readActiveWorkspaceMembershipPermissions({ prisma, ...scope }),
+    readDecisionRecords: async (scope) => {
+      const events = await prisma.runEvent.findMany({
+        where: { runId: scope.runId, tenantId: scope.tenantId, workspaceId: scope.workspaceId, type: scope.actionType },
+        select: { id: true },
+        orderBy: { createdAt: "asc" },
+      });
+      const ledgerRows = await prisma.guardrailLedger.count({
+        where: { tenantId: scope.tenantId, runId: scope.runId, actionType: scope.actionType },
+      });
+      return { eventIds: events.map((event) => event.id), ledgerRows };
+    },
+    notifyRunEvent: (event) => {
+      const record = created.get(event.id);
+      if (record) publishRunEventToStream(record);
+    },
+    registerGuardrailIdempotency: async (entry) => {
+      const ledger = createGuardrailLedgerStore(entry.tenantId, entry.workspaceId, prisma);
+      await ledger.register(
+        JSON.stringify({
+          tenantId: entry.tenantId,
+          actionType: entry.actionType,
+          runId: entry.runId,
+          parentRunId: entry.parentRunId,
+          idempotencyKey: entry.idempotencyKey,
+        }),
+        0
+      );
+    },
+    syncShadowApproval: async (entry) => {
+      await updateShadowExecutionApprovalByRunId({
+        tenantId: entry.tenantId,
+        workspaceId: entry.workspaceId,
+        runId: entry.runId,
+        approvedByUserId: entry.approvedByUserId,
+        productionRunId: entry.runId,
+      });
+    },
+    publishRun: (entry) =>
+      publishRun(
+        {
+          runId: entry.runId,
+          tenantId: entry.tenantId,
+          workspaceId: entry.workspaceId,
+          userId: entry.userId ?? undefined,
+          agent: entry.agent,
+          prompt: entry.prompt,
+          metadata: entry.metadata,
+        },
+        { jobId: entry.jobId }
+      ),
+    recordRecoveryEvent: async (event) => {
+      const record = await emitRunEvent({
+        prisma,
+        runId: event.runId,
+        tenantId: event.tenantId,
+        workspaceId: event.workspaceId,
+        userId: event.userId ?? undefined,
+        type: event.type,
+        payload: event.payload,
+      });
+      return { id: record.id, type: record.type };
+    },
+  };
+}
+
 runsRouter.post("/runs/:id/approve", async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
   }
-
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const parentRunId = typeof body.parentRunId === "string" ? body.parentRunId : null;
-
-  const existing = await getRun({
-    prisma,
-    id: req.params.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
+  // Etapa 1: aprovação bloqueante, vinculada e auditável (ver services/runApprovalWorkflow.ts).
+  const result = await approveRun(createRunApprovalPrismaStore(prisma), {
+    runId: req.params.id,
+    actor: { tenantId: authContext.tenantId, workspaceId: authContext.workspaceId, userId: authContext.userId },
+    parentRunId: body.parentRunId,
+    now: new Date(),
   });
-
-  if (!existing) {
-    return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "run" } });
+  if (!result.ok) {
+    if (req.logger && result.committed) req.logger.warn({ runId: req.params.id, reasonCode: result.code }, "run.approval.post_commit_incomplete");
+    return res.status(WORKFLOW_HTTP_STATUS[result.code]).json({
+      ok: false,
+      error: { code: result.code, reasonCode: result.code, committed: result.committed },
+    });
   }
+  return res.status(200).json({ ok: true, approval: result.value, queued: true });
+});
 
-  const approvalPayload = {
-    approvedBy: authContext.userId ?? null,
-    approvedAt: new Date().toISOString(),
-    agent: existing.agent,
-    parentRunId,
-  };
-
-  await (prisma as any).run.update({
-    where: { id: existing.id },
-    data: {
-      approvalStatus: "approved",
-      approvedBy: authContext.userId ?? null,
-      approvedAt: new Date(approvalPayload.approvedAt),
-    },
+runsRouter.post("/runs/:id/reject", async (req, res) => {
+  const { authContext, prisma } = req as TenantAwareRequest;
+  if (!authContext || !prisma) {
+    return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const result = await rejectRun(createRunApprovalPrismaStore(prisma), {
+    runId: req.params.id,
+    actor: { tenantId: authContext.tenantId, workspaceId: authContext.workspaceId, userId: authContext.userId },
+    reason: body.reason,
+    now: new Date(),
   });
-
-  const approvalIdempotencyKey = `run.approved:${existing.id}:${Date.now()}`;
-  const approvalLedgerHash = await recordGovernanceLedger({
-    prisma,
-    tenantId: authContext.tenantId,
-    runId: existing.id,
-    actionType: "run.approved",
-    idempotencyKey: approvalIdempotencyKey,
-  });
-
-  const event = await emitRunEvent({
-    prisma,
-    runId: existing.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: "run.approved",
-    payload: approvalPayload,
-    criticalHash: approvalLedgerHash ?? undefined,
-  });
-
-  const ledger = createGuardrailLedgerStore(authContext.tenantId, authContext.workspaceId, prisma);
-  await ledger.register(
-    JSON.stringify({
-      tenantId: authContext.tenantId,
-      actionType: "run.approved",
-      runId: existing.id,
-      parentRunId,
-      idempotencyKey: event.id,
-    }),
-    0
-  );
-
-  await updateShadowExecutionApprovalByRunId({
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    runId: existing.id,
-    approvedByUserId: authContext.userId ?? null,
-    productionRunId: existing.id,
-  });
-
-  return res.status(200).json({ ok: true, event: serializeRunEvent(event) });
+  if (!result.ok) {
+    return res.status(WORKFLOW_HTTP_STATUS[result.code]).json({
+      ok: false,
+      error: { code: result.code, reasonCode: result.code, committed: result.committed },
+    });
+  }
+  return res.status(200).json({ ok: true, rejection: result.value });
 });
 
 runsRouter.post("/runs/:id/cancel", async (req, res) => {

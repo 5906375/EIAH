@@ -2689,11 +2689,26 @@ export async function resolveLauncherTurnDecision(params: {
       clarifications: previous?.status === "open" ? previous.clarifications : 0,
       facts: resolveDiscoveryAccessFacts({ catalogAgents: params.catalogAgents, accessContext: params.accessContext }),
       canonicalSegment: discoveryGate.canonicalSegment,
+      canonicalCostScope: discoveryGate.canonicalCostScope,
+      confirmedCostScope: previous?.status === "open" ? previous.costScope ?? null : null,
       deterministicDecision,
     }) as LauncherLocalDecision;
   }
   if (deterministicDecision?.persistIntent?.intent === "next_steps_generic") {
     return { ...deterministicDecision, frontDoorDiscoveryOpening: true };
+  }
+  // Etapa 1: decisão nula não concede autoridade. No EIAH unificado, fora do pedido explícito de execução
+  // (rota do orquestrador) e do modo de proposta explícito, a ausência de decisão determinística vai para a recepção
+  // semântica (interpreta, esclarece ou cai no fallback seguro) em vez de seguir para uma Run por omissão.
+  if (!deterministicDecision && params.isUnifiedEiah && !params.proposalMode && params.routeIntent !== "orchestrator" && params.trimmedInput.trim()) {
+    const previous = params.previousAssistantSnapshot?.frontDoorDiscovery;
+    return buildFrontDoorDiscoveryDecision<LauncherLocalDecision>({
+      message: params.trimmedInput.trim().slice(0, 600),
+      profile: previous?.status === "open" ? previous.profile : null,
+      clarifications: previous?.status === "open" ? previous.clarifications : 0,
+      facts: resolveDiscoveryAccessFacts({ catalogAgents: params.catalogAgents, accessContext: params.accessContext }),
+      deterministicDecision: null,
+    }) as LauncherLocalDecision;
   }
   return deterministicDecision;
 }

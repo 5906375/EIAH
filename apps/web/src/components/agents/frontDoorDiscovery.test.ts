@@ -197,15 +197,37 @@ test("probe 6: dentista buscando automação recebe automação e a lacuna de sa
   assert.equal(final?.shouldCreateRun, false);
 });
 
-test("probe 7: empresário reduzindo custos não inicia execução nem proposta comercial", async () => {
+test("probe 7: empresário reduzindo custos não inicia execução nem proposta comercial; sem escopo estruturado, esclarece", async (t) => {
   const { routeIntent, decision } = await turn(PROBE.empresario);
-  assert.equal(routeIntent, "proposal", "baseline: a rota por palavra continua sendo proposal");
-  assert.equal(decision?.kind, "front_door_discovery");
-  assert.equal(decision?.shouldCreateRun, false);
-  const final = await enrichLauncherDecisionWithFrontDoorDiscovery(decision, simulatedApi(modelResult({ segment: "other", profession: "empresário", objectives: ["cost_reduction"] })).api);
-  assert.equal(final?.shouldCreateRun, false);
-  assert.match(final?.content ?? "", /redução de custos/);
-  assert.match(final?.content ?? "", /Diagnóstico automático de redução de custos.*ainda não existe/s);
+  t.diagnostic(`rota preliminar observada (caracterização histórica): ${routeIntent}`);
+  assert.ok(decision !== null);
+  assert.equal(decision.kind, "front_door_discovery");
+  assert.equal(decision.shouldCreateRun, false);
+  // LIMITAÇÃO FUNCIONAL CONHECIDA (contrato semântico v2): o contrato não representa o escopo financeiro; "custos da
+  // minha empresa" pode exigir esclarecimento. Não é a experiência ideal e não é requisito permanente.
+  const firstApi = simulatedApi(modelResult({ segment: "other", profession: "empresário", objectives: ["cost_reduction"] }));
+  const final = await enrichLauncherDecisionWithFrontDoorDiscovery(decision, firstApi.api);
+  assert.equal(firstApi.calls.length, 1);
+  assert.ok(final !== null);
+  assert.equal(final.shouldCreateRun, false);
+  assert.equal(final.frontDoorDiscovery?.outcome, "clarify");
+  assert.match(final.content ?? "", /custos do seu negócio/);
+  assert.deepEqual(final.resolvedQuickReplies, ["Custos do meu negócio", "Valor da minha assinatura da EIAH"]);
+  const snapshot = final.frontDoorDiscovery;
+  assert.ok(snapshot, "snapshot válido antes do turno seguinte");
+  assert.equal(snapshot.status, "open");
+  assert.deepEqual(snapshot.profile.objectives, ["cost_reduction"]);
+  // Escolha canônica: zero chamadas ao interpretador (spy) e contexto preservado.
+  const confirmed = await turn("Custos do meu negócio", openSnapshot(snapshot));
+  const spy = simulatedApi(modelResult({}));
+  const recommended = await enrichLauncherDecisionWithFrontDoorDiscovery(confirmed.decision, spy.api);
+  assert.equal(spy.calls.length, 0, "entrada canônica não chama o interpretador");
+  assert.ok(recommended !== null);
+  assert.equal(recommended.shouldCreateRun, false);
+  assert.equal(recommended.frontDoorDiscovery?.costScope, "business");
+  assert.equal(recommended.frontDoorDiscovery?.profile.profession, "empresário", "contexto preservado");
+  assert.match(recommended.content ?? "", /redução de custos/);
+  assert.match(recommended.content ?? "", /Diagnóstico automático de redução de custos.*ainda não existe/s);
 });
 
 test("probe 8: intenção ambígua vai ao intake e vira pergunta de esclarecimento", async () => {
@@ -291,11 +313,18 @@ test("explícito vence descoberta aberta: pergunta de plano da EIAH segue a rota
   assert.notEqual(decision?.kind, "front_door_discovery");
 });
 
-test("pedido de execução classificado pelo modelo restaura o fluxo existente; a descoberta não cria run", async () => {
+test("pedido de execução classificado pelo modelo sem decisão determinística: esclarece explicitamente (nunca null, nunca run)", async () => {
   const { decision } = await turn(PROBE.empresario);
   const deterministic = (decision as { frontDoorDiscoveryRequest?: { deterministicDecision: unknown } }).frontDoorDiscoveryRequest?.deterministicDecision ?? null;
+  // Caracterização do caminho atual: a decisão local era needs_run (criaria run) e não é guardada como determinística.
+  assert.equal(deterministic, null);
   const final = await enrichLauncherDecisionWithFrontDoorDiscovery(decision, simulatedApi(modelResult({ intent: "execution_request" }, "route_existing")).api);
-  assert.deepEqual(final === null ? null : { kind: final.kind }, deterministic === null ? null : { kind: (deterministic as { kind: string }).kind });
+  assert.ok(final !== null, "Etapa 1: decisão nula não concede autoridade");
+  assert.equal(final.kind, "front_door_discovery");
+  assert.equal(final.shouldCreateRun, false);
+  assert.equal(final.frontDoorDiscovery?.outcome, "clarify");
+  assert.match(final.content ?? "", /confirmação explícita/);
+  assert.match(final.content ?? "", /Nada foi executado/);
 });
 
 test("provider indisponível: descoberta guiada honesta, sem simular interpretação nem menu de páginas", async () => {
@@ -369,8 +398,24 @@ test("prevenção de laço: depois do limite de esclarecimentos a EIAH para de p
   const opened = openSnapshot({ status: "open", source: "model", outcome: "clarify", clarifications: 2, profile: { segment: "undeclared", profession: null, activity: null, objectives: [], needs: [], constraints: [], urgency: null, turns: 2 } });
   const { decision } = await turn("não sei bem", opened);
   const final = await enrichLauncherDecisionWithFrontDoorDiscovery(decision, simulatedApi(modelResult({ needsClarification: true, confidence: 0.2 }, "clarify")).api);
-  assert.equal(final?.frontDoorDiscovery?.status, "closed");
-  assert.doesNotMatch(final?.content ?? "", /Quero entender melhor antes de recomendar/);
+  // Etapa 1: depois do limite não pergunta de novo nem recomenda; fica "open" para que as opções exibidas sejam
+  // entradas canônicas no turno seguinte (continuidade funcional).
+  assert.ok(final !== null);
+  assert.equal(final.shouldCreateRun, false);
+  assert.equal(final.frontDoorDiscovery?.status, "open");
+  assert.doesNotMatch(final.content ?? "", /Quero entender melhor antes de recomendar/);
+  assert.doesNotMatch(final.content ?? "", /Interpretei sua mensagem/);
+  assert.match(final.content ?? "", /não vou supor o que você precisa/);
+  assert.deepEqual(final.resolvedQuickReplies, ["Área jurídica", "Mercado imobiliário", "Logística e comércio exterior"]);
+  const capped = final.frontDoorDiscovery?.clarifications;
+  assert.equal(capped, 3);
+  // Novo turno ainda ambíguo: contador não cresce e a pergunta não é repetida automaticamente.
+  const again = await turn("continuo sem saber", openSnapshot(final.frontDoorDiscovery as FrontDoorDiscoverySnapshot));
+  const next = await enrichLauncherDecisionWithFrontDoorDiscovery(again.decision, simulatedApi(modelResult({ needsClarification: true, confidence: 0.2 }, "clarify")).api);
+  assert.ok(next !== null);
+  assert.equal(next.shouldCreateRun, false);
+  assert.equal(next.frontDoorDiscovery?.clarifications, capped, "sem incremento indefinido");
+  assert.doesNotMatch(next.content ?? "", /Quero entender melhor antes de recomendar/);
 });
 
 test("opção de recepção 'Explorar soluções' abre a descoberta; handoff jurídico explícito é preservado pelo gate", async () => {
@@ -685,9 +730,23 @@ test("P3.2.2 matriz de contexto profissional: nenhuma categoria tem segmento inf
   assert.equal(longText.size, 1, "descrições longas recebem exatamente o mesmo texto seguro (sem variação por palavra)");
 });
 
-test("P3.2.2 matriz: 'Quero reduzir custos.' segue a rota comercial determinística existente (achado registrado; sem run)", async () => {
-  const { routeIntent, decision } = await turn("Quero reduzir custos.");
-  assert.equal(routeIntent, "proposal", "rota comercial pré-existente preservada nesta etapa");
-  assert.notEqual(decision?.kind, "front_door_discovery");
-  assert.notEqual(decision?.shouldCreateRun, true);
+test("[caracterização histórica] 'Quero reduzir custos.': rota preliminar registrada como diagnóstico (não reprova evolução)", async (t) => {
+  const { routeIntent } = await turn("Quero reduzir custos.");
+  assert.ok(["proposal", "imob", "playbook", "help", "orchestrator"].includes(routeIntent));
+  t.diagnostic(`rota preliminar observada: ${routeIntent}`);
+});
+
+test("Etapa 1: 'Quero reduzir custos.' vai à recepção semântica com decisão explícita, sem run", async () => {
+  const { decision } = await turn("Quero reduzir custos.");
+  assert.ok(decision !== null, "decisão do turno definida");
+  assert.equal(decision.kind, "front_door_discovery");
+  assert.equal(decision.shouldCreateRun, false);
+  const api = simulatedApi(modelResult({ intent: "solution_discovery", segment: "undeclared", objectives: ["cost_reduction"] }));
+  const final = await enrichLauncherDecisionWithFrontDoorDiscovery(decision, api.api);
+  assert.equal(api.calls.length, 1, "interpretação solicitada");
+  assert.ok(final !== null);
+  assert.equal(final.shouldCreateRun, false);
+  assert.match(final.content ?? "", /custos do seu negócio/);
+  assert.match(final.content ?? "", /assinatura da EIAH/);
+  assert.deepEqual(final.resolvedQuickReplies, ["Custos do meu negócio", "Valor da minha assinatura da EIAH"]);
 });

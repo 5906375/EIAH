@@ -49,6 +49,14 @@ export const DISCOVERY_SEGMENT_CHOICES: ReadonlyArray<{ label: string; segment: 
   { label: "Logística e comércio exterior", segment: "logistics_comex" },
 ];
 
+export type DiscoveryCostScope = "business" | "eiah_subscription";
+
+/** Entradas canônicas de escopo de custos (opções exibidas pelo esclarecimento): confirmam o escopo sem modelo. */
+export const DISCOVERY_COST_SCOPE_CHOICES: ReadonlyArray<{ label: string; scope: DiscoveryCostScope }> = [
+  { label: "Custos do meu negócio", scope: "business" },
+  { label: "Valor da minha assinatura da EIAH", scope: "eiah_subscription" },
+];
+
 /** Opções canônicas do EIAH que ABREM a descoberta (perguntam o objetivo antes de listar páginas). */
 export const DISCOVERY_OPENING_LABELS = ["Explorar soluções para minha atividade", "Me mostre o caminho mais rápido"] as const;
 
@@ -257,6 +265,38 @@ export const EIAH_DISCOVERY_COPY = {
     "Nada foi executado, instalado ou contratado.",
   ].join("\n"),
   outOfScope: "Isso parece fora do que a EIAH cobre. Posso ajudar com sua atividade profissional ou com o uso da plataforma.",
+  // Etapa 1: sem decisão determinística para o caminho indicado, a conversa esclarece; nada é executado por omissão.
+  unresolvedRoute: [
+    "Quero ter certeza do que você precisa antes de seguir.",
+    "",
+    "Você quer entender como algo funciona, descrever uma necessidade do seu trabalho ou pedir que algo seja executado? Pedidos de execução só seguem com sua confirmação explícita.",
+    "",
+    "Nada foi executado, instalado ou contratado.",
+  ].join("\n"),
+  unresolvedRouteReplies: ["Quero descrever minha necessidade", "Como funciona a plataforma?"],
+  // Escopo de custos (critério 3g): sem escopo estabelecido, esclarece antes de recomendar; nada é executado.
+  costScopeClarification: [
+    "Quero entender qual custo você quer reduzir antes de recomendar algo.",
+    "",
+    "Você se refere aos custos do seu negócio (despesas, fornecedores, operação) ou ao valor da sua assinatura da EIAH?",
+    "",
+    "Nada foi executado, instalado ou contratado.",
+  ].join("\n"),
+  // Limite de esclarecimentos atingido sem escopo resolvido: opções explícitas, sem recomendação nem execução.
+  costScopeExhausted: [
+    "Ainda não consegui identificar qual custo você quer reduzir, então não vou recomendar nada por suposição.",
+    "",
+    "Escolha uma das opções abaixo ou descreva sua atividade e o custo que quer reduzir.",
+    "",
+    "Nada foi executado, instalado ou contratado.",
+  ].join("\n"),
+  clarifyExhausted: [
+    "Ainda não tenho informação suficiente para recomendar com segurança, então não vou supor o que você precisa.",
+    "",
+    "Escolha sua área abaixo ou descreva sua atividade e o que quer melhorar em uma frase.",
+    "",
+    "Nada foi executado, instalado ou contratado.",
+  ].join("\n"),
   fastPath:
     "**Caminho mais rápido**\n\nMe diga em uma frase o que você quer resolver ou melhorar no seu trabalho. Com isso eu indico o caminho certo na EIAH, sem passar por todas as páginas.",
   quickReplies: {

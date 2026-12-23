@@ -69,6 +69,7 @@ import type { QueueEvents } from "bullmq";
    ────────────────────────────────────────────── */
 import { estimateCostCents, chargeRun } from "../services/billing";
 import { getAgentProfile, resolveAgentId } from "../services/agents";
+import { evaluateWorkerExecutionAuthority, readRunAction, resolveRunApprovalRequirement } from "../services/runExecutionAuthority";
 import {
   finalizeRunRecord,
   getRun,
@@ -1066,7 +1067,59 @@ export type RunWorkerGovernanceDeps = {
   emitRunEvent: typeof emitRunEvent;
   updateRunStatus: typeof updateRunStatus;
   persistRunFailureEvidence?: typeof persistRunFailureEvidence;
+  /** Etapa 1: reivindicação condicional da execução (padrão: banco). */
+  claimRunExecution?: typeof claimRunExecution;
+  /** Etapa 1: encerramento sem execução nem cobrança quando a autoridade não se sustenta (padrão: banco). */
+  blockRunExecution?: typeof blockRunExecution;
 };
+
+/**
+ * Reivindica a execução: só uma entrega vence (pending -> running), e só se a aprovação persistida for válida para
+ * executar. A condição sobre `approvalStatus` exclui, no próprio banco, a corrida com recusa/revogação.
+ */
+export async function claimRunExecution(params: { runId: string; tenantId: string; workspaceId: string; startedAt: Date }): Promise<boolean> {
+  const result = await prismaGlobal.run.updateMany({
+    where: {
+      id: params.runId,
+      tenantId: params.tenantId,
+      workspaceId: params.workspaceId,
+      status: "pending",
+      approvalStatus: { in: ["not_required", "approved"] },
+    },
+    data: { status: "running", startedAt: params.startedAt },
+  });
+  return result.count === 1;
+}
+
+/** Encerra a Run como bloqueada (sem execução e sem cobrança), apenas se ainda não estiver em estado terminal. */
+export async function blockRunExecution(params: {
+  runId: string;
+  tenantId: string;
+  workspaceId: string;
+  userId?: string;
+  reasonCode: string;
+  emitRunEvent: typeof emitRunEvent;
+}): Promise<void> {
+  const result = await prismaGlobal.run.updateMany({
+    where: {
+      id: params.runId,
+      tenantId: params.tenantId,
+      workspaceId: params.workspaceId,
+      status: { in: ["pending", "awaiting_approval"] },
+    },
+    data: { status: "blocked", errorCode: params.reasonCode, finishedAt: new Date() },
+  });
+  if (result.count === 1) {
+    await params.emitRunEvent({
+      runId: params.runId,
+      tenantId: params.tenantId,
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      type: "run.execution_blocked",
+      payload: { reasonCode: params.reasonCode, charged: false },
+    });
+  }
+}
 
 function createDefaultRunWorkerGovernanceDeps(): RunWorkerGovernanceDeps {
   return {
@@ -1180,6 +1233,38 @@ export async function processRunPayload(
         snapshot: null,
         estimate: null,
       });
+      return;
+    }
+
+    // Etapa 1: autoridade revalidada a partir da Run PERSISTIDA (nunca dos metadados da fila), antes de qualquer efeito.
+    // Exigência recalculada com o catálogo de ações registrado neste processo; aprovação pendente/recusada/expirada,
+    // vínculo divergente ou status terminal => nada é executado nem cobrado.
+    const persistedRequest = scopedRun.request && typeof scopedRun.request === "object" && !Array.isArray(scopedRun.request)
+      ? (scopedRun.request as Record<string, unknown>)
+      : {};
+    const persistedAction = readRunAction(persistedRequest.metadata);
+    const authorityDecision = evaluateWorkerExecutionAuthority({
+      run: scopedRun,
+      payload: { agent, prompt, metadata },
+      requirement: resolveRunApprovalRequirement({
+        metadata: persistedRequest.metadata,
+        actionCriticality: persistedAction ? deps.getRegisteredActionDefinitions()[persistedAction]?.criticality ?? null : null,
+      }),
+      now: new Date(),
+    });
+    if (!authorityDecision.execute) {
+      logger.warn({ reasonCode: authorityDecision.reasonCode }, "run.worker.execution_not_authorized");
+      // Status terminal (reentrega/duplicata) ou aguardando aprovação: o job é descartado sem alterar a Run.
+      if (!authorityDecision.terminal && authorityDecision.reasonCode !== "RUN_AWAITING_APPROVAL") {
+        await (deps.blockRunExecution ?? blockRunExecution)({ runId, tenantId, workspaceId, userId, reasonCode: authorityDecision.reasonCode, emitRunEvent: deps.emitRunEvent });
+      }
+      return;
+    }
+    // Execução única: reivindicação condicional (pending -> running, aprovação válida) — reentrega, publicação
+    // duplicada ou revogação concorrente perdem a corrida e não executam.
+    const claimed = await (deps.claimRunExecution ?? claimRunExecution)({ runId, tenantId, workspaceId, startedAt: new Date() });
+    if (!claimed) {
+      logger.warn({ reasonCode: "RUN_EXECUTION_ALREADY_CLAIMED" }, "run.worker.execution_not_authorized");
       return;
     }
 

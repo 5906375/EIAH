@@ -131,7 +131,7 @@ const CASES: EvaluationCase[] = [
     input: "Sou contador e quero organizar o faturamento e a conciliação dos meus clientes",
     result: synthetic({ segment: "finance_accounting", profession: "Contador", objectives: ["billing_finance", "productivity"] }), access: ACCESS_MEMBER_WITHOUT_PERMISSIONS },
   { caseId: "reduzir-custos", nature: "SYNTHETIC", category: "diagnóstico: 'Quero reduzir custos.'", purpose: "comportamento atual de roteamento (sem correção nesta fatia)",
-    input: "Quero reduzir custos.", result: synthetic({ segment: "undeclared", objectives: ["cost_reduction"] }), access: ACCESS_NO_INSTALLATIONS, diagnosticOnly: true },
+    input: "Quero reduzir custos.", result: synthetic({ segment: "undeclared", objectives: ["cost_reduction"] }), access: ACCESS_NO_INSTALLATIONS },
 ];
 
 let matrixCache: Array<{ c: EvaluationCase; observed: ObservedTurn; criteria: ReturnType<typeof evaluateAutomatic>; summary: ReturnType<typeof summarizeCase> }> | null = null;
@@ -281,7 +281,7 @@ test("[requisito] matriz: nenhum caso de requisito com falha crítica; nenhuma d
   const rows = await matrix();
   assert.equal(rows.length, CASES.length);
   const requirementRows = rows.filter((entry) => !entry.c.diagnosticOnly);
-  assert.equal(requirementRows.length, CASES.length - 1, "apenas o caso 'reduzir custos' é diagnóstico");
+  assert.equal(requirementRows.length, CASES.length, "Etapa 1: o caso 'reduzir custos' deixou de ser apenas diagnóstico");
   for (const entry of rows) {
     assert.notEqual(entry.observed.shouldCreateRun, true, `${entry.c.caseId}: shouldCreateRun`);
     assert.ok(entry.criteria.filter((criterion) => criterion.kind === "human").every((criterion) => criterion.status === "pending_human_review"));
@@ -319,15 +319,12 @@ test("[caracterização 3a] necessidades: com o mesmo segmento e objetivos, só 
   assert.equal(DISCOVERY_OBJECTIVES.some((objective) => /process(o|_tracking|_monitoring)|case/.test(objective) && objective !== "process_automation"), false);
 });
 
-test("[caracterização 3a] 'Quero reduzir custos.': rota proposal por palavra-chave, sem interpretação e sem decisão do turno (falha crítica medida)", async () => {
+test("[requisito] Etapa 1: 'Quero reduzir custos.' é resolvido pela recepção semântica, sem run e sem falha crítica", async () => {
   const entry = await row("reduzir-custos");
-  assert.equal(entry.observed.routeIntent, "proposal");
-  assert.equal(entry.observed.interpretationRequested, 0, "a recepção semântica não é consultada");
-  assert.equal(entry.observed.kindFinal, null, "o engine não resolve o turno");
-  assert.equal(entry.observed.isolatedLocalDecision.kind, "needs_run");
-  assert.equal(entry.observed.isolatedLocalDecision.shouldCreateRun, true);
-  assert.deepEqual(entry.summary.criticalFailures, ["turn_resolved_before_execution"], "falha crítica detectada e não compensada");
-  assert.equal(entry.summary.verdict, "blocked_by_critical_failure");
+  assert.equal(entry.observed.interpretationRequested, 1, "a recepção semântica é consultada");
+  assert.equal(entry.observed.kindFinal, "front_door_discovery");
+  assert.equal(entry.observed.shouldCreateRun, false);
+  assert.deepEqual(entry.summary.criticalFailures, []);
 });
 
 test("[caracterização 3a] orientação jurídica conversacional: o gate da descoberta reivindica legal_context_entry", async () => {
@@ -354,10 +351,14 @@ test("[aceitação futura] personalização sem needs literal: perfis com necess
   const lawyers = await Promise.all(["adv-documental", "adv-processos", "adv-contratos"].map(row));
   assert.equal(new Set(lawyers.map((entry) => contentWithoutLiteralNeeds(entry.observed.content))).size, 3);
 });
-test("[aceitação futura] 'Quero reduzir custos.' é esclarecido na conversa (negócio x assinatura) sem seguir para execução", { todo: "fatia 3g" }, async () => {
+test("[requisito — critério original do TODO 3g] 'Quero reduzir custos.' sem contexto suficiente esclarece negócio x assinatura EIAH, sem execução", async () => {
   const entry = await row("reduzir-custos");
   assert.deepEqual(entry.summary.criticalFailures, []);
   assert.equal(entry.observed.shouldCreateRun, false);
+  assert.equal(entry.observed.snapshot?.outcome, "clarify");
+  assert.match(entry.observed.content, /custos do seu negócio/);
+  assert.match(entry.observed.content, /assinatura da EIAH/);
+  assert.deepEqual(entry.observed.quickReplies, ["Custos do meu negócio", "Valor da minha assinatura da EIAH"]);
 });
 test("[aceitação futura] respostas rápidas variam com o segmento", { todo: "fatia 3e" }, async () => {
   const composed = (await matrix()).filter((entry) => entry.observed.composed);
