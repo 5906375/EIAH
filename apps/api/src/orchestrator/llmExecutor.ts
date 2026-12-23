@@ -2,7 +2,8 @@ import { runCompletion } from "@eiah/core/llm/completionEngine";
 import { createLogger } from "@eiah/core/logging/logger";
 import { llmFailureDiagnostic, llmDiagnosticIdentifier, type LLMInternalStage } from "@eiah/core/llm/LLMProviderError";
 import { llmRegistry } from "@eiah/core/llm/LLMRegistry";
-import type { ChatMessage, ChatCompletionUsage } from "@eiah/core/llm/types";
+import type { ChatMessage, ChatCompletionUsage, StructuredResponseFormat } from "@eiah/core/llm/types";
+import { resolveProvider } from "@eiah/core/llm/LLMRouter";
 import { OpenAIProvider, AnthropicProvider, GeminiProvider, DeepSeekProvider } from "@eiah/providers";
 import { fullMask, maskText } from "../services/masker";
 
@@ -11,6 +12,8 @@ export type LlmExecutorParams = {
   profile: {
     model: string;
     maxTokens?: number;
+    /** Opcional, definido pelo servidor (nunca pela entrada do usuário). Ausente = comportamento legado do adapter. */
+    reasoningEffort?: "none" | "low" | "medium" | "high";
     systemPrompt: string;
     knowledgePolicy?: {
       llmUsageMode?:
@@ -25,7 +28,19 @@ export type LlmExecutorParams = {
   };
   userPrompt: string;
   metadata?: Record<string, unknown>;
+  /** Total de envios ao provider (1 = tentativa única). Ausente = política padrão do runtime central. */
+  retries?: number;
+  /** Saída estruturada opcional (P3.2.2). Obrigatória => provider/modelo sem a capacidade é recusado ANTES do envio. */
+  responseFormat?: StructuredResponseFormat;
 };
+
+/** Provider/modelo incompatível com a saída estruturada exigida: nenhuma chamada foi feita (sem downgrade). */
+export class StructuredOutputUnsupportedError extends Error {
+  readonly code = "structured_output_unsupported";
+  constructor(readonly provider: string) {
+    super("structured output required but not supported by provider/model");
+  }
+}
 
 export type LlmExecutorResult = {
   outputText: string;
@@ -39,6 +54,10 @@ export type LlmExecutorResult = {
   providerRequestId?: string;
   modelUsed?: string;
   usage?: ChatCompletionUsage | null;
+  /** Motivo de encerramento informado pelo provider ("" quando ausente). */
+  finishReason?: string;
+  /** Recusa explícita do provider (só com saída estruturada; o texto não é propagado). */
+  refusal?: boolean;
 };
 
 let providersRegistered = false;
@@ -61,7 +80,11 @@ function shouldMask(policy: LlmExecutorParams["profile"]["knowledgePolicy"], met
   );
 }
 
-function sanitizeTextForLlm(text: string) {
+/**
+ * Implementação canônica do mascaramento do prompt do usuário antes do envio. Exportada sem cópia para que estimativas de pior
+ * caso meçam o texto efetivamente enviado (P3.2.1).
+ */
+export function sanitizeTextForLlm(text: string) {
   let next = text;
   const flags = new Set<string>();
   for (const { regex, label } of PII_RULES) {
@@ -203,6 +226,8 @@ export async function executeLlmStep({
   userPrompt,
   metadata,
   transportPolicy,
+  retries,
+  responseFormat,
 }: LlmExecutorParams): Promise<LlmExecutorResult> {
   const traceId = llmDiagnosticIdentifier(metadata?.traceId);
   const diagnosticLogger = metadata?.source === "imob-property-capture-intake"
@@ -232,6 +257,15 @@ export async function executeLlmStep({
     stage = "provider_registration";
     diagnosticLogger?.info({ stage }, "llm.executor.stage");
     ensureProvidersRegistered();
+    if (responseFormat?.required) {
+      // Verificação por finalidade/modelo ANTES do envio: capacidade declarada pelo adapter e exclusões de modelo.
+      // Mesma resolução do runCompletion (prefixo do modelo ou metadata.provider), sem enviar nada.
+      const provider = resolveProvider({ model: profile.model, messages: [], metadata });
+      const caps = provider.capabilities;
+      const bareModel = profile.model.includes(":") ? profile.model.split(":").slice(1).join(":") : profile.model;
+      const excluded = (caps?.structuredOutputsUnsupportedModelPrefixes ?? []).some((prefix) => bareModel.startsWith(prefix));
+      if (!caps?.structuredOutputs.includes("json_schema_strict") || excluded) throw new StructuredOutputUnsupportedError(provider.name);
+    }
     stage = "prompt_preparation";
 
     const maskingEnabled = shouldMask(profile.knowledgePolicy, metadata);
@@ -266,8 +300,11 @@ export async function executeLlmStep({
     const response = await runCompletion({
       model: profile.model,
       transportPolicy,
+      ...(retries !== undefined ? { retries } : {}),
       messages,
       maxTokens: profile.maxTokens,
+      ...(profile.reasoningEffort !== undefined ? { reasoningEffort: profile.reasoningEffort } : {}),
+      ...(responseFormat !== undefined ? { responseFormat } : {}),
       temperature: undefined,
       metadata: sanitizedMetadata,
     });
@@ -284,6 +321,8 @@ export async function executeLlmStep({
       providerRequestId: response.providerRequestId,
       modelUsed: response.modelUsed,
       usage: response.usage ?? null,
+      finishReason: response.finishReason,
+      ...(response.refusal !== undefined ? { refusal: response.refusal } : {}),
     };
   } catch (error) {
     // Completion owns the final provider-execution event; log only failures it cannot see.

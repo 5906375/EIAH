@@ -78,7 +78,7 @@ export function buildLauncherDecisionTelemetry(params: {
       params.decision.kind === "contextual_fallback" || params.decision.kind === "proposal_fallback_reply",
     fallbackUsed:
       params.decision.kind === "contextual_fallback" || params.decision.kind === "proposal_fallback_reply",
-    clarificationIssued: params.decision.kind === "clarification",
+    clarificationIssued: params.decision.kind === "clarification" || params.decision.kind === "contract_scope_clarification",
     handoffOffered: params.decision.presentationRouteIntent === "legal_handoff",
     handoffEligible:
       params.decision.kind === "legal_context_entry" ||

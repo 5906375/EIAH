@@ -1,0 +1,88 @@
+{
+  "fixtureId": "p322-s1-advogado-real",
+  "nature": "REAL",
+  "description": "Interpretação real validada do S1 (segunda inferência real P3.2.2), preservada sem edição — inclusive o item de needs incompleto no limite de 100 caracteres.",
+  "provenance": {
+    "evidenceDir": "ops/evidence/latest/p322-segunda-inferencia-real-s1-2026-12-22",
+    "homologationResultsFile": "ops/evidence/latest/p322-segunda-inferencia-real-s1-2026-12-22/run/HOMOLOGATION_RESULTS.json",
+    "homologationResultsSha256": "8e802e856e753e54ba8ee6f23542ca7b2622b5bdb9ceb1f29cdf54277c72143b",
+    "engineReplayFile": "ops/evidence/latest/p322-segunda-inferencia-real-s1-2026-12-22/run/ENGINE_REPLAY.json",
+    "engineReplaySha256": "c1859aeb915f398850913a806cbfe50f60d249cd507c71b46f5ce1df22b00f83",
+    "evidenceIndexEntry": "P3.2.2 — Segunda inferência real controlada S1 (P322-S1-002)",
+    "authorizationId": "P322-S1-002",
+    "inference": {
+      "provider": "openai",
+      "modelRequested": "openai:gpt-6-luna",
+      "modelUsed": "gpt-6-luna",
+      "requestId": "req_d0b6ccfbdf074e1a91a76ce951c5ac4c",
+      "completionId": "chatcmpl-ExtkZiCwwzSET3TGupg0tQX0NAIdY",
+      "responseFormat": "json_schema_strict",
+      "schemaVersion": "front_door_discovery.v1",
+      "finishReason": "stop"
+    },
+    "executedAt": "2026-12-22T12:59:25.708Z",
+    "contractVersions": {
+      "semanticSchema": "front_door_discovery.v1",
+      "eiahDiscoveryContract": "eiah.discovery.v1"
+    },
+    "replayAccessContextKind": "synthetic_no_installations",
+    "derivedBy": "cópia literal de records[0].input/result e rows[0].content; nenhum valor reescrito"
+  },
+  "scenarioId": "S1-advogado",
+  "input": "Sou advogado e gostaria de saber como a EIAH pode me ajudar a melhorar a produtividade do meu escritório, identificar oportunidades de automação e acompanhar mudanças na legislação. O que você recomenda para começar?",
+  "result": {
+    "outcome": "interpreted",
+    "interpretation": {
+      "intent": "solution_discovery",
+      "segment": "legal",
+      "profession": "Advogado",
+      "activity": "Atua em um escritório de advocacia",
+      "objectives": [
+        "productivity",
+        "process_automation",
+        "regulatory_monitoring"
+      ],
+      "needs": [
+        "Entender como melhorar a produtividade do escritório, identificar oportunidades de automação eacompa",
+        "acompanhar mudanças na legislação",
+        "orientação sobre por onde começar"
+      ],
+      "constraints": [],
+      "urgency": null,
+      "needsClarification": false,
+      "confidence": 0.99
+    },
+    "meta": {
+      "interpretationSource": "model",
+      "provider": "openai",
+      "modelRequested": "openai:gpt-6-luna",
+      "modelUsed": "gpt-6-luna",
+      "requestId": "req_d0b6ccfbdf074e1a91a76ce951c5ac4c",
+      "completionId": "chatcmpl-ExtkZiCwwzSET3TGupg0tQX0NAIdY",
+      "inputTokens": 911,
+      "outputTokens": 108,
+      "latencyMs": 2982,
+      "attempts": 1,
+      "estimatedCostUsd": 0.000145,
+      "errorCategory": null,
+      "responseFormat": "json_schema_strict",
+      "schemaVersion": "front_door_discovery.v1",
+      "finishReason": "stop",
+      "validationStage": null,
+      "validationErrorCode": null,
+      "reasoningTokens": 0,
+      "cachedInputTokens": 0
+    }
+  },
+  "observedEngineOutput": {
+    "kindFinal": "front_door_discovery",
+    "shouldCreateRun": false,
+    "quickReplies": [
+      "Quero detalhar uma tarefa",
+      "Tenho outro objetivo",
+      "Como funciona a plataforma?"
+    ],
+    "content": "Interpretei sua mensagem e organizei a recomendação com o que existe hoje na EIAH.\n\n**Entendi sua necessidade**\n- Atividade: Advogado (área jurídica)\n- Objetivos: produtividade, automação de processos, acompanhamento de mudanças na legislação e em normas\n- Necessidades: Entender como melhorar a produtividade do escritório, identificar oportunidades de automação eacompa; acompanhar mudanças na legislação; orientação sobre por onde começar\n\n**Como a EIAH pode ajudar hoje**\n- **produtividade**: Self-service: fluxos guiados para tarefas recorrentes (area operacional; fluxos guiados) — _disponível na plataforma_; EIAH Legal: contexto jurídico controlado (vertical juridica em preview; contexto juridico controlado) — _prévia, ainda não operacional_\n- **automação de processos**: Self-service: fluxos guiados para tarefas recorrentes (area operacional; fluxos guiados) — _disponível na plataforma_; Runs: execução e acompanhamento de tarefas, sempre com confirmação explícita, plano e permissões do workspace (area operacional; execucao e acompanhamento) — _disponível na plataforma_\n- **acompanhamento de mudanças na legislação e em normas**: EIAH Legal: contexto jurídico controlado (vertical juridica em preview; contexto juridico controlado) — _prévia, ainda não operacional_. Acompanhamento automático de mudanças na legislação: ainda não existe na EIAH como solução pronta.\n\n**Por onde começar**\nDescreva aqui uma tarefa concreta do seu dia a dia (por exemplo, algo que se repete toda semana). Eu ajudo a estruturar e indico o que dá para fazer com o que está disponível.\n\nSoluções do catálogo só são instaladas por quem tem permissão no workspace; eu não instalo nem ativo nada automaticamente.\n\nNada foi executado, instalado ou contratado.",
+    "contentSha256": "273fb0908139284148d70c8d6b744f66eb65c8fdccad230e64832dd9f924cc2d"
+  }
+}

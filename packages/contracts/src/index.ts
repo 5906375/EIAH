@@ -17,3 +17,4 @@ export * from "./dataSourceCandidateCatalog.js";
 export * from "./dataSourceQuery.js";
 export * from "./imobAssetDestination.js";
 export * from "./imobPropertyCapture.js";
+export * from "./frontDoorDiscovery.js";

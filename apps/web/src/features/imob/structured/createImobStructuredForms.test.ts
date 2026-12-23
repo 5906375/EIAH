@@ -28,6 +28,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ImobFrontDoorPart } from "./ImobFrontDoorPart";
 import { getSession, updateSession } from "@/state/sessionStore";
 import { detectLauncherRouteIntent, resolveLauncherTurnDecision } from "@/components/agents/chatLauncherEngine";
+import { enrichLauncherDecisionWithFrontDoorDiscovery } from "@/components/agents/frontDoorDiscoveryEngine";
 
 /** Estado de formulário em memória (sem React), como um chat qualquer manteria. */
 function fakeState() {
@@ -1421,7 +1422,24 @@ test("P11 engine: a vertical reivindica antes do fallback local; sem reivindica�
   assert.notEqual(local?.turnConsumed, true);
   assert.equal(none.claimCalls.length, 1, "a vertical foi consultada e não reivindicou");
   assert.deepEqual(none.messages(), []);
-  assert.equal(local?.kind, "contextual_fallback", "o fallback do Front Door segue exatamente como antes");
+  // P3.2 (evolução de contrato autorizada): sem reivindicação legítima da vertical, sem fluxo operacional ativo, sem
+  // aprovação pendente e com acesso permitido, o palpite genérico do Front Door passa pela recepção semântica da EIAH.
+  // Invariantes preservadas: a vertical decide ANTES (consultada 1x); o turno não é consumido; nenhuma mensagem do IMOB;
+  // nenhum run; o fallback anterior fica guardado INTACTO e é restaurado quando o modelo classifica o turno como pedido
+  // existente (route_existing). A descoberta não contorna decisão, bloqueio ou permissão da vertical.
+  assert.equal(local?.kind, "front_door_discovery");
+  assert.equal(local?.shouldCreateRun, false);
+  const preserved = local?.frontDoorDiscoveryRequest?.deterministicDecision;
+  assert.equal(preserved?.kind, "contextual_fallback", "o fallback do Front Door fica preservado como decisão determinística");
+  assert.equal(preserved?.shouldCreateRun, false);
+  const restored = await enrichLauncherDecisionWithFrontDoorDiscovery(local ?? null, async () => ({ data: {
+    outcome: "route_existing",
+    interpretation: { intent: "specialist_request", segment: "real_estate", profession: null, activity: null, objectives: [], needs: [], constraints: [], urgency: null, needsClarification: false, confidence: 0.9 },
+    meta: { interpretationSource: "model", provider: "simulated", modelRequested: null, modelUsed: null, requestId: null, completionId: null, inputTokens: null, outputTokens: null, latencyMs: null, attempts: 1, estimatedCostUsd: null, errorCategory: null },
+  } }));
+  assert.equal(restored?.kind, "contextual_fallback", "route_existing restaura exatamente o fallback anterior");
+  assert.equal(restored?.content, preserved?.content);
+  assert.equal(none.claimCalls.length, 1, "a recepção semântica não consulta a vertical de novo");
   // pergunta de plataforma com resposta própria do Front Door (help) não consulta a vertical
   const help = frontDoorHarness();
   assert.equal((await sendFrontDoorTurn(help, "Posso ver o billing deste mês?", { activeDomain: "core" }))?.kind, "help_reply");
@@ -1437,7 +1455,8 @@ test("P11 engine: a vertical reivindica antes do fallback local; sem reivindica�
   assert.equal(guarded.claimCalls.length, 0);
   await guarded.forwardToImob("Gerar proposta");
   assert.ok(guarded.getConversationState()?.operational, "revisão/coleta de proposta em andamento");
-  await sendFrontDoorTurn(guarded, "sim");
+  const reviewTurn = await sendFrontDoorTurn(guarded, "sim");
+  assert.notEqual(reviewTurn?.kind, "front_door_discovery", "fluxo operacional com revisão pendente não é capturado pela descoberta");
   assert.equal(guarded.claimCalls.length, 0, "a revisão de proposta (FDC-03A) continua só com o fluxo de continuidade");
 });
 

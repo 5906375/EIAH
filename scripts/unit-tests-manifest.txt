@@ -292,3 +292,10 @@ apps/web/src/components/agents/verticalEvaluationEngine.test.ts
 apps/api/src/services/radarSocial/__tests__/A-contract-validation.test.ts
 apps/api/src/services/signalForward/__tests__/L-radar-signal-result-validator.test.ts
 apps/api/src/services/signalForward/__tests__/P-suggested-prompt-generator.test.ts
+apps/api/src/tests/front-door-discovery.test.ts
+apps/api/src/tests/front-door-discovery-runtime.test.ts
+apps/web/src/components/agents/frontDoorDiscovery.test.ts
+apps/api/src/tests/front-door-discovery-homologation.test.ts
+apps/web/src/components/agents/frontDoorDiscoveryHomologationReplay.test.ts
+apps/api/src/tests/front-door-discovery-structured.test.ts
+apps/web/src/components/agents/frontDoorDiscoveryBaseline.test.ts

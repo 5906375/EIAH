@@ -29,6 +29,16 @@ import {
 } from "@/components/agents/frontDoorBillingEngine";
 import type { FrontDoorIntakeRequest } from "@/components/agents/frontDoorIntakeEngine";
 import {
+  buildFrontDoorDiscoveryDecision,
+  isDiscoveryOpeningLabel,
+  isExplicitExecutionRequest,
+  resolveDiscoveryAccessFacts,
+  resolveFrontDoorDiscoveryGate,
+  type FrontDoorDiscoveryRequestPayload,
+  type FrontDoorDiscoverySnapshot,
+} from "@/components/agents/frontDoorDiscoveryEngine";
+import { EIAH_CONTRACT_SCOPE_CLARIFICATION, EIAH_DISCOVERY_COPY } from "@/components/agents/eiahDiscoveryContract";
+import {
   resolveNoticeAckStep,
   type VerticalAccessNoticeAckRequest,
   type VerticalAccessNoticeSnapshot,
@@ -144,6 +154,9 @@ import { buildProposalQuickReplies } from "@/components/agents/proposalQuickRepl
 import { resolveHelpDictionarySnapshot } from "@/components/agents/helpDictionaryResolver";
 import {
   hasExactEiahTutorIntentMatch,
+  eiahReceptionContractV1,
+  eiahGuidanceOptionsContractV1,
+  resolveEiahInformationalOption,
   resolveEiahTutorContractResponse,
   resolveEiahTutorInputPlaceholder,
   resolveEiahTutorRouteQuickReplies,
@@ -154,6 +167,119 @@ import type {
 } from "@/components/agents/proposalTypes";
 import type { ExtractedRec } from "@/utils";
 import type { IntentResult } from "@/hooks/useConversation";
+import { samePresentationScope, type PresentationIdentityV1 } from "@/state/presentationIdentity";
+
+export type LauncherReceptionSelection = {
+  messageId: string;
+  snapshot: MessagePresentationSnapshot;
+  label: string;
+};
+
+/** EIAH resolves reception and subsequent guidance from the same v1 snapshot, before rendering. */
+export function resolveLauncherConversationOptions(params: {
+  messageId: string;
+  content?: string;
+  snapshot?: MessagePresentationSnapshot | null;
+  activeAgentId?: string;
+  activeDomain?: string | null;
+  proposalMode?: boolean;
+  authenticated: boolean;
+  accessContext?: LauncherAccessContext | null;
+}) {
+  const snapshot = params.snapshot;
+  const contract = eiahReceptionContractV1;
+  const options = contract.continuations.slice(0, contract.maxQuickReplies);
+  if (!params.authenticated || normalizeAgentKey(params.activeAgentId ?? "EIAH") !== "eiah" ||
+    (params.activeDomain ?? "core") !== "core" || params.proposalMode || snapshot?.snapshotVersion !== "v1" ||
+    snapshot.compatibilityMode === "legacy_conservative" || snapshot.verticalContext || snapshot.governedRuntime ||
+    snapshot.proposalDomain || snapshot.conversationStage || snapshot.verticalHandoff || snapshot.verticalActivation ||
+    snapshot.verticalApprovalChat || snapshot.verticalAccessNotice || snapshot.frontDoorBilling || snapshot.frontDoorAccessCard ||
+    snapshot.logisticaJourney || snapshot.logisticaPendingDecisions || snapshot.logisticaCase || snapshot.preDuimpCard ||
+    snapshot.imobManagementCard || snapshot.imobHistoryCard || snapshot.agentSwitchRequest ||
+    !Array.isArray(snapshot.quickReplies) || !snapshot.quickReplies.length ||
+    snapshot.quickReplies.some(label => typeof label !== "string")) return null;
+  if (params.messageId === "assistant-eiah-reception-v1") {
+    if (snapshot.routeIntent !== "self_intro" || snapshot.renderVariant !== "self_intro" ||
+      snapshot.quickReplySource !== "agent_contract" || snapshot.quickReplies.length !== options.length ||
+      options.some((option, index) => snapshot.quickReplies[index] !== option.label)) return null;
+    // Frozen P3.1 messages already contain this question: do not duplicate or rewrite history.
+    const heading = params.content?.trim().endsWith(contract.question) ? null : contract.question;
+    return { heading, ...contract.presentation, options: options.map(option => ({ ...option, interaction: "informational_turn" as const })) };
+  }
+  if (snapshot.routeIntent !== "help" || snapshot.renderVariant !== "simple_help" ||
+    snapshot.eiahMode !== "help" || snapshot.showConfidence ||
+    !["agent_contract", "backend_payload", "frontend_copy"].includes(snapshot.quickReplySource ?? "none")) return null;
+  const guidance = snapshot.quickReplies.map(label => {
+    const option = resolveEiahInformationalOption(label, params.accessContext);
+    return option ? { ...option, interaction: "informational_turn" as const } :
+      { label, intentId: "", knowledgeId: "", interaction: "fill_composer" as const };
+  });
+  if (!guidance.some(option => option.interaction === "informational_turn")) return null;
+  return { heading: eiahGuidanceOptionsContractV1.heading, ...eiahGuidanceOptionsContractV1.presentation, options: guidance };
+
+}
+
+// Compatibility export: the same implementation, not another resolver.
+export { resolveLauncherConversationOptions as resolveLauncherReceptionOptions };
+
+export function resolveLauncherConversationOptionFailure() {
+  return { content: eiahGuidanceOptionsContractV1.unavailable };
+}
+
+/** No provider, run, entitlement change or persistence: only a resolved informational presentation. */
+export function resolveLauncherReception(params: {
+  historyHydrated: boolean;
+  messages: ReadonlyArray<{ id: string }>;
+  authenticated: boolean;
+  scope: { userId?: string; tenantId: string; workspaceId: string };
+  identity?: PresentationIdentityV1;
+  activeAgentId?: string;
+  activeDomain?: string;
+  topic?: string | null;
+  domainHint?: string | null;
+  entryHint?: string | null;
+  localHour: number;
+  agentProfile?: Agent | null;
+}) {
+  if (!params.historyHydrated || params.messages.length || !params.authenticated || !params.scope.userId ||
+    !params.scope.tenantId || !params.scope.workspaceId || normalizeAgentKey(params.activeAgentId ?? "EIAH") !== "eiah") return null;
+  if ((params.activeDomain ?? "core") !== "core" || params.topic === "proposal" || params.domainHint || params.entryHint) return null;
+  if (params.identity?.version !== "eiah.user-presentation.v1" || !samePresentationScope(params.identity, params.scope)) return null;
+  const contract = eiahReceptionContractV1;
+  const displayLabel = (value?: string) => {
+    const label = value?.normalize("NFC").trim().replace(/[\u0000-\u001f\u007f]/g, " ");
+    if (!label || label.length > 160 || label.includes("@") ||
+      [params.scope.userId, params.scope.tenantId, params.scope.workspaceId].includes(label) ||
+      /^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(label) || /^(?:usr|user|ten|tenant|workspace)[_:-]/i.test(label)) return null;
+    return label.replace(/([\\`*_[\]{}<>!#|])/g, "\\$1");
+  };
+  const fullName = displayLabel(params.identity?.fullName);
+  const candidate = fullName?.split(/\s+/)[0];
+  const firstName = candidate && /^[\p{L}\p{M}][\p{L}\p{M}'’\-]{0,63}$/u.test(candidate) ? candidate : null;
+  const organization = displayLabel(params.identity?.organizationName);
+  const hour = params.localHour;
+  const greeting = !Number.isInteger(hour) || hour < 0 || hour > 23 ? contract.greetings.neutral :
+    hour >= contract.eveningFrom || hour < contract.morningFrom ? contract.greetings.evening :
+    hour >= contract.afternoonFrom ? contract.greetings.afternoon : contract.greetings.morning;
+  const content = [
+    `${greeting}${firstName ? `, ${firstName}` : ""}! ${contract.welcome}`,
+    contract.identity,
+    ...(organization ? [`${contract.organizationPrefix} ${organization}.`] : []),
+    contract.introduction,
+  ].join("\n\n");
+  const quickReplies = filterResolvedEiahQuickReplies(
+    contract.continuations.slice(0, contract.maxQuickReplies).map((entry) => entry.label), params.scope,
+  );
+  const presentationSnapshot = createLauncherPresentationSnapshot({
+    agentProfile: params.agentProfile ?? null, routeIntent: "self_intro", eiahMode: "help",
+    renderVariant: "self_intro", isHelpCenterMode: true, proposalMode: false,
+    attachmentIntake: resolveAttachmentIntake(params.agentProfile ?? null), resolvedQuickReplies: quickReplies,
+  });
+  return {
+    id: "assistant-eiah-reception-v1", role: "assistant" as const, status: "done" as const, content,
+    presentationSnapshot: { ...presentationSnapshot, quickReplySource: "agent_contract" as const },
+  };
+}
 export {
   buildAgentOverviewReply,
 } from "@/components/agents/agentPresentationResolver";
@@ -238,6 +364,8 @@ export type EiahDecisionKind =
   | "imob_reply"
   | "playbook_reply"
   | "contextual_fallback"
+  /** P3.2: pedido de execução sobre contrato sem vertical definida — esclarecimento, nunca execução. */
+  | "contract_scope_clarification"
   | "needs_run";
 
 export type EiahDecision = {
@@ -329,6 +457,11 @@ export type LauncherLocalDecision = {
   frontDoorBilling?: FrontDoorBillingSnapshot;
   /** Pergunta livre durante a escolha de plano: interpretada no contexto pelo runtime central (engine de intake), sem efeito. */
   frontDoorIntakeRequest?: FrontDoorIntakeRequest;
+  /** P3.2: descoberta da atividade/objetivos pelo intake semântico (runtime central), resolvida pelo engine de descoberta. */
+  frontDoorDiscoveryRequest?: FrontDoorDiscoveryRequestPayload<LauncherLocalDecision>;
+  frontDoorDiscovery?: FrontDoorDiscoverySnapshot;
+  /** Opção canônica do EIAH que abre a descoberta (pergunta o objetivo antes de listar páginas). */
+  frontDoorDiscoveryOpening?: boolean;
 };
 
 export function fallbackHelpMarkdown() {
@@ -1049,7 +1182,9 @@ function resolveEiahPriorityHelpDecision(params: {
             hasKnowledgeSearchIntent: true,
             isContextEntryQuestion: false,
           })
+        // P3.2: pedido jurídico explícito não é capturado pelo sinal de palavra da jornada IMOB (mesma precedência da rota).
         : isImobContextEntryQuestion(params.input)
+            && !(params.routeIntent === "orchestrator" && (isLegalRoutingQuestion(params.input, true) || isContractOnlyImobSignal(params.input)))
           ? resolveImobLauncherSurfaceDecision({
               input: params.input,
               hasAccess: hasImobVerticalAccess(params.accessContext),
@@ -1274,6 +1409,54 @@ function isDirectAnswerFriendlyQuestion(input: string) {
   );
 }
 
+/** Entrada jurídica transversal existente (informativa; sem run). */
+function buildLegalContextEntryDecision(input: string, catalogAgents: Agent[]): EiahDecision {
+  const legal = resolveSpecialistAvailability(catalogAgents, ["j360", "j_360", "juridico", "jurídico"]);
+  return {
+    kind: "legal_context_entry",
+    shouldCreateRun: false,
+    content: buildLegalContextEntryReply({ legalAgent: legal.agent, isAvailable: legal.canReceiveHandoff, input }),
+    launcherRouteIntent: "help",
+    presentationRouteIntent: "legal_handoff",
+    eiahMode: "help",
+    renderVariant: "simple_help",
+    persistIntent: { intent: "product_explain", confidenceFloor: 0.74 },
+  };
+}
+
+/**
+ * P3.2 — Continuidade do pedido sobre contrato sem vertical explícita na mensagem atual.
+ * Precedência: (1) intenção explícita atual — já resolvida pela rota; (2) contexto recente da conversa (turno anterior na
+ * entrada jurídica ou em IMOB); (3) domínio ativo do workspace. O contexto jurídico recente prevalece sobre o domínio IMOB.
+ * Sem contexto, ou se o reencaminhamento não produzir resposta informativa, mantém o esclarecimento. Nunca cria run.
+ */
+export function resolveContractContextContinuity(params: {
+  previousRoute: string | null | undefined;
+  activeDomain: string | null | undefined;
+}): "legal" | "imob" | null {
+  if (params.previousRoute === "legal_handoff") return "legal";
+  if (params.previousRoute === "imob") return "imob";
+  if (params.activeDomain === "imob") return "imob";
+  return null;
+}
+
+/**
+ * P3.2: "contrato" sozinho não determina a vertical. O sinal IMOB conta como contrato imobiliário só quando, sem as palavras
+ * de contrato, a própria vertical IMOB ainda reconhece a mensagem (seus demais sinais: locação, compra, imóvel, IMOB etc.).
+ * Nenhuma lista nova: reutiliza os resolvers da vertical sobre o texto sem "contrat…".
+ */
+export function isContractOnlyImobSignal(input: string) {
+  if (!isImobContextEntryQuestion(input) || isImobGuideQuestion(input)) return false;
+  const withoutContract = normalizeIntentText(input).replace(/\bcontrat\w*/g, " ").replace(/\s+/g, " ").trim();
+  if (withoutContract === normalizeIntentText(input)) return false;
+  return !isImobContextEntryQuestion(withoutContract) && !isImobGuideQuestion(withoutContract);
+}
+
+/** Pedido de execução sobre contrato sem contexto de vertical: exige esclarecimento antes de qualquer execução. */
+export function isContractExecutionWithoutVertical(input: string) {
+  return isContractOnlyImobSignal(input) && isExplicitExecutionRequest(input) && !isLegalRoutingQuestion(input, true);
+}
+
 export function detectLauncherRouteIntent(input: string, proposalMode: boolean): LauncherRouteIntent {
   if (proposalMode) return "proposal";
   const normalized = normalizeIntentText(input);
@@ -1323,6 +1506,11 @@ export function detectLauncherRouteIntent(input: string, proposalMode: boolean):
   const hasSecondaryProposal = secondaryProposalSignals.some((signal) => normalized.includes(signal));
   const hasOperationalHelp = helpOperationalSignals.some((signal) => normalized.includes(signal));
   if (hasStrongProposal || (hasSecondaryProposal && !hasOperationalHelp)) return "proposal";
+  // P3.2: pedido jurídico EXPLÍCITO (pedir ajuda/especialista/parecer jurídico) precede o sinal de palavra da jornada IMOB
+  // ("contrato"), que antes capturava o handoff jurídico. A vertical IMOB continua podendo reivindicar o turno pelo P11.
+  if (!isImobGuideQuestion(input) && isLegalRoutingQuestion(input, true)) return "orchestrator";
+  // Contrato sem outro sinal imobiliário: não é a jornada IMOB; segue a recepção transversal (jurídico, execução governada ou descoberta).
+  if (isContractOnlyImobSignal(input)) return "orchestrator";
   if (shouldRouteToImob(input)) return "imob";
   if (isPlaybookQuestion(input)) return "playbook";
   if (isLegalRoutingQuestion(input)) return "orchestrator";
@@ -1332,7 +1520,10 @@ export function detectLauncherRouteIntent(input: string, proposalMode: boolean):
     normalized.includes("orquestrar") ||
     normalized.includes("delegar") ||
     normalized.includes("executar") ||
-    normalized.includes("auditar")
+    normalized.includes("auditar") ||
+    // P3.2: o imperativo explícito ("execute…", "rode…") é o mesmo pedido de execução já reconhecido no infinitivo.
+    // Pedir não autoriza: a execução segue a governança existente (política do servidor, confirmação quando exigida).
+    isExplicitExecutionRequest(input)
   ) {
     return "orchestrator";
   }
@@ -2125,6 +2316,7 @@ const VERTICAL_CLAIMABLE_LOCAL_KINDS = new Set<string>([
 export async function resolveLauncherTurnDecision(params: {
   input: string;
   trimmedInput: string;
+  receptionSelection?: LauncherReceptionSelection;
   routeIntent: LauncherRouteIntent;
   proposalMode: boolean;
   isUnifiedEiah: boolean;
@@ -2147,7 +2339,34 @@ export async function resolveLauncherTurnDecision(params: {
     available: boolean;
     consume: (action: "continue" | "cancel" | "release" | "claim", input: string) => Promise<boolean | void>;
   };
-}): Promise<LauncherLocalDecision | null> {
+} ): Promise<LauncherLocalDecision | null> {
+  if (params.receptionSelection) {
+    const selection = params.receptionSelection;
+    const presentation = resolveLauncherConversationOptions({ ...selection,
+      activeAgentId: params.isUnifiedEiah ? "EIAH" : "specialist",
+      activeDomain: params.accessContext?.activeDomain, proposalMode: params.proposalMode,
+      authenticated: Boolean(params.accessContext?.tenantId && params.accessContext?.workspaceId),
+      accessContext: params.accessContext,
+    });
+    const option = presentation?.options.find((item) => item.interaction === "informational_turn" && item.label === selection.label);
+    const reply = option && params.input === option.label && params.trimmedInput === option.label
+      ? resolveEiahTutorContractResponse({ input: option.label, accessContext: params.accessContext }) : null;
+    // Resolve only the declared canonical informational intent. Never fall through to operational routing.
+    const resolvedReply = reply && option && reply.intentId === option.intentId ? {
+      ...reply,
+      content: [
+        ...(selection.messageId === "assistant-eiah-reception-v1" && option.intentId === "platform_overview" ? [eiahReceptionContractV1.identity] : []),
+        reply.content,
+        ...("discoveryQuestion" in option ? [option.discoveryQuestion] : []),
+      ].join("\n\n"),
+    } : { intentId: "policy_blocked_reception", content: eiahReceptionContractV1.unavailable, quickReplies: [] };
+    const receptionDecision = buildResolvedHelpDecision({ snapshot: buildResolvedHelpSnapshot({
+      tutorReply: resolvedReply, hasExactIntentPriority: true, accessContext: params.accessContext,
+    }) });
+    // P3.2: a opção que pergunta a atividade abre a descoberta; a resposta seguinte vai ao intake semântico.
+    return option && "discoveryQuestion" in option && resolvedReply.intentId === option.intentId
+      ? { ...receptionDecision, frontDoorDiscoveryOpening: true } : receptionDecision;
+  }
   if (params.imobOperationalContinuation?.available && params.trimmedInput.toLocaleLowerCase("pt-BR") === IMOB_PROPERTY_GUIDED_POLICY.startReply.toLocaleLowerCase("pt-BR")) {
     await params.imobOperationalContinuation.consume("continue", params.trimmedInput);
     return { kind: "imob_operational_continuation", turnConsumed: true, shouldCreateRun: false,
@@ -2388,7 +2607,17 @@ export async function resolveLauncherTurnDecision(params: {
       frontDoorIntakeRequest: { message: params.trimmedInput.trim(), pending: pendingForIntake },
     };
   }
-  const localDecision = resolveLauncherLocalDecision({
+  // P3.2: "Me mostre o caminho mais rápido" é opção canônica do EIAH que pergunta o objetivo ANTES de listar páginas.
+  if (params.isUnifiedEiah && !params.proposalMode && isDiscoveryOpeningLabel(params.trimmedInput)
+    && params.trimmedInput.trim() === "Me mostre o caminho mais rápido") {
+    return {
+      kind: "help_reply", shouldCreateRun: false, content: EIAH_DISCOVERY_COPY.fastPath,
+      launcherRouteIntent: "help", presentationRouteIntent: "help", eiahMode: "help", renderVariant: "simple_help",
+      resolvedQuickReplies: [], persistIntent: { intent: "discovery_fast_path", confidenceFloor: 0.9 },
+      frontDoorDiscoveryOpening: true,
+    };
+  }
+  let localDecision = resolveLauncherLocalDecision({
     input: params.input,
     routeIntent: params.routeIntent,
     proposalMode: params.proposalMode,
@@ -2399,6 +2628,26 @@ export async function resolveLauncherTurnDecision(params: {
     intentUnknown: params.intentUnknown,
     accessContext: params.accessContext,
   });
+  let legalRecognized = Boolean(localDecision?.kind === "legal_context_entry" && isLegalRoutingQuestion(params.trimmedInput, true));
+  if (localDecision?.kind === "contract_scope_clarification") {
+    const clarification = localDecision;
+    const continuity = resolveContractContextContinuity({
+      previousRoute: params.previousAssistantSnapshot?.routeIntent,
+      activeDomain: params.accessContext?.activeDomain,
+    });
+    const rerouted = continuity === "legal"
+      ? buildLegalContextEntryDecision(params.input, params.catalogAgents)
+      : continuity === "imob"
+        ? resolveLauncherLocalDecision({
+          input: params.input, routeIntent: "imob", proposalMode: params.proposalMode, isUnifiedEiah: params.isUnifiedEiah,
+          eiahMode: params.eiahMode, agentProfile: params.agentProfile, catalogAgents: params.catalogAgents,
+          intentUnknown: params.intentUnknown, accessContext: params.accessContext,
+        })
+        : null;
+    // Encaminhamento informativo apenas: sem conteúdo informativo, volta ao esclarecimento (nunca cai no caminho de run).
+    localDecision = rerouted?.content ? { ...rerouted, shouldCreateRun: false } : clarification;
+    legalRecognized = localDecision.kind === "legal_context_entry";
+  }
   // P11: a vertical reivindica o turno (consulta SOMENTE LEITURA no servidor, com acesso governado) quando a resposta local do Front
   // Door é apenas um palpite genérico (fallback, esclarecimento ou roteamento por palavra), nunca uma resposta exata de plataforma.
   // Nenhuma regra de vertical vive aqui: o servidor decide se o turno é dele; sem reivindicação o fluxo segue igual.
@@ -2408,12 +2657,52 @@ export async function resolveLauncherTurnDecision(params: {
   if (verticalClaim && params.isUnifiedEiah && params.routeIntent !== "proposal"
     && (verticalClaim.available || params.accessContext?.entitlements?.IMOB_INSTALLED === true)
     && !hasPendingProposalReview(verticalClaim.threadState)
+    // P3.2: intenção jurídica já reconhecida (pedido explícito ou contexto jurídico recente) não é recapturada pela vertical.
+    && !legalRecognized
     && (!localDecision || VERTICAL_CLAIMABLE_LOCAL_KINDS.has(localDecision.kind))) {
     if (await verticalClaim.consume("claim", params.trimmedInput) === true) return {
       kind: "imob_operational_continuation", turnConsumed: true, shouldCreateRun: false,
       launcherRouteIntent: "imob", presentationRouteIntent: "imob", eiahMode: "help", renderVariant: "guided_flow",
     };
   }
+  const deterministicDecision = await resolveLauncherDeterministicTail(params, localDecision);
+  // P3.2: necessidade profissional é identificada ANTES de consolidar resposta administrativa ou iniciar execução.
+  // Gate estrutural (sem listas de profissões); pedidos explícitos de página, proposta da EIAH, execução, especialista
+  // e handoff continuam no roteamento existente. A decisão determinística fica guardada para ser restaurada quando o
+  // modelo classificar o turno como um desses pedidos; a descoberta em si nunca cria run.
+  const discoveryGate = resolveFrontDoorDiscoveryGate({
+    input: params.trimmedInput,
+    isUnifiedEiah: params.isUnifiedEiah,
+    proposalMode: params.proposalMode,
+    routeIntent: params.routeIntent,
+    hasReceptionSelection: Boolean(params.receptionSelection),
+    localDecisionKind: localDecision?.kind ?? null,
+    exactTutorIntent: hasExactEiahTutorIntentMatch(params.trimmedInput, true),
+    explicitSpecialistRequest: Boolean(isLegalRoutingQuestion(params.trimmedInput, true) || explicitVerticalTransfer),
+    previousDiscovery: params.previousAssistantSnapshot?.frontDoorDiscovery,
+  });
+  if (discoveryGate.claim) {
+    const previous = params.previousAssistantSnapshot?.frontDoorDiscovery;
+    return buildFrontDoorDiscoveryDecision<LauncherLocalDecision>({
+      message: params.trimmedInput.trim().slice(0, 600),
+      profile: previous?.status === "open" ? previous.profile : null,
+      clarifications: previous?.status === "open" ? previous.clarifications : 0,
+      facts: resolveDiscoveryAccessFacts({ catalogAgents: params.catalogAgents, accessContext: params.accessContext }),
+      canonicalSegment: discoveryGate.canonicalSegment,
+      deterministicDecision,
+    }) as LauncherLocalDecision;
+  }
+  if (deterministicDecision?.persistIntent?.intent === "next_steps_generic") {
+    return { ...deterministicDecision, frontDoorDiscoveryOpening: true };
+  }
+  return deterministicDecision;
+}
+
+/** Roteamento determinístico existente (inalterado): resposta local, esclarecimento e proposta comercial; `null` segue para run. */
+async function resolveLauncherDeterministicTail(
+  params: Parameters<typeof resolveLauncherTurnDecision>[0],
+  localDecision: LauncherLocalDecision | null,
+): Promise<LauncherLocalDecision | null> {
   if (localDecision && !localDecision.shouldCreateRun && localDecision.content) {
     return localDecision;
   }
@@ -2846,6 +3135,21 @@ export function resolveEiahDecision(params: {
     };
   }
 
+  // P3.2: execução pedida sobre contrato sem contexto de vertical — esclarece antes; pedir não autoriza; nenhum run.
+  if (isContractExecutionWithoutVertical(input)) {
+    return {
+      kind: "contract_scope_clarification",
+      shouldCreateRun: false,
+      content: EIAH_CONTRACT_SCOPE_CLARIFICATION.content,
+      resolvedQuickReplies: [...EIAH_CONTRACT_SCOPE_CLARIFICATION.quickReplies],
+      launcherRouteIntent: "orchestrator",
+      presentationRouteIntent: "orchestrator",
+      eiahMode: "orchestrator",
+      renderVariant: "guided_flow",
+      persistIntent: { intent: EIAH_CONTRACT_SCOPE_CLARIFICATION.intentId, confidenceFloor: 0.9 },
+    };
+  }
+
   if (isLegalDataCollectionQuestion(input)) {
     return {
       kind: "legal_data_collection",
@@ -2860,17 +3164,7 @@ export function resolveEiahDecision(params: {
   }
 
   if (isLegalRoutingQuestion(input)) {
-    const legal = resolveSpecialistAvailability(params.catalogAgents, ["j360", "j_360", "juridico", "jurídico"]);
-    return {
-      kind: "legal_context_entry",
-      shouldCreateRun: false,
-      content: buildLegalContextEntryReply({ legalAgent: legal.agent, isAvailable: legal.canReceiveHandoff, input }),
-      launcherRouteIntent: "help",
-      presentationRouteIntent: "legal_handoff",
-      eiahMode: "help",
-      renderVariant: "simple_help",
-      persistIntent: { intent: "product_explain", confidenceFloor: 0.74 },
-    };
+    return buildLegalContextEntryDecision(input, params.catalogAgents);
   }
 
   if (isEiahCapabilitiesQuestion(input)) {
