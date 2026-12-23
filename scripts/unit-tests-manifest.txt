@@ -298,3 +298,4 @@ apps/api/src/tests/imob-crm-public-case-context.test.ts
 apps/web/src/features/profile/HelpdeskUxSummary.test.tsx
 apps/web/src/features/imob/accessGateCatalog.test.ts
 apps/web/src/pages/self-service/pitchConfig.test.ts
+apps/api/src/tests/economy-receipt-activation.offline.test.ts
