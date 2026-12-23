@@ -1,5 +1,5 @@
 /**
- * Política isolada de P3-C.2, sem ativação em produção. Tarifas apenas informativas, sem cálculo ou cobrança.
+ * Política isolada de P3-C.2, sem ativação em produção. Estimativa de custo sem lançamento financeiro.
  * Política CANÔNICA de modelos (Etapa 2). Versionada e independente de provider: QUAIS modelos podem ser usados, para
  * quê, com quais parâmetros técnicos e até quando. Separada da política financeira (orçamentos/limites de gasto) e da
  * autorização de execução (runExecutionAuthority). Não chama provider; não lê credencial.
@@ -201,6 +201,18 @@ export function resolveModelForExecution(params: {
   const reasoning = decideReasoningEffort(entry, params.reasoningEffort);
   const warnings = entry.state === "deprecated" ? [`model_deprecated:shutdown=${entry.shutdownDate}:successor=${entry.successor}`] : [];
   return { id, provider, model: entry.model, entry, reasoning, warnings };
+}
+
+/**
+ * Custo calculado a partir do uso informado pelo provider. Sem dupla contagem: tokens em cache são SUBCONJUNTO dos
+ * tokens de entrada e tokens de raciocínio são SUBCONJUNTO dos de saída (não somados de novo).
+ */
+export function calculateModelCostUsd(entry: ModelPolicyEntry, usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number | null; reasoningTokens?: number | null }) {
+  if (!entry.pricing) return null;
+  const cached = Math.min(Math.max(usage.cachedInputTokens ?? 0, 0), usage.inputTokens);
+  const cachedPrice = entry.pricing.cachedInputPerMTok ?? entry.pricing.inputPerMTok;
+  const cost = ((usage.inputTokens - cached) * entry.pricing.inputPerMTok + cached * cachedPrice + usage.outputTokens * entry.pricing.outputPerMTok) / 1_000_000;
+  return Number(cost.toFixed(8));
 }
 
 /**
