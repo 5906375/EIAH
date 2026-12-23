@@ -23,6 +23,8 @@ export interface ChatCompletionRequest {
   // 1.31/1.32: `retries: 1` significa exatamente um envio, nunca `0`
   // (`0` nunca chamaria a função protegida nem uma vez).
   retries?: number;
+  /** Configuração opcional do servidor. O suporte ao envio depende do adaptador. */
+  reasoningEffort?: "none" | "low" | "medium" | "high";
 }
 
 export interface ChatCompletionUsage {
