@@ -328,7 +328,7 @@ const IMOB_JOURNEY_MAP: ImobJourneyDefinition[] = [
     stage: "contrato",
     entrySignals: ["contrato", "contratual"],
     answerShort:
-      "Quando a jornada já chegou em contrato, eu posso te ajudar a organizar o contexto antes de seguir para revisão jurídica.",
+      "Se ainda não informou a modalidade do contrato, indique qual é: locação, compra e venda, administração ou temporada.",
     nextQuestion: "Você quer revisar cláusulas, prazo, pagamento, garantia ou responsabilidade?",
     eligibleSpecialists: ["legal"],
     pageShortcuts: ["/app/imob/chat"],
