@@ -1,4 +1,4 @@
-import test, { after, before } from "node:test";
+import test, { after, afterEach, before } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
 import { frontDoorDiscoveryRequestSchema, parseFrontDoorDiscoveryInterpretation, type FrontDoorDiscoveryInterpretation } from "@eiah/contracts";
@@ -18,7 +18,7 @@ import { FRONT_DOOR_DISCOVERY_SYSTEM_PROMPT, buildFrontDoorDiscoveryPrompt } fro
 // arquivo); o registro sintético morre com o processo. Guardas abaixo: falha se o processo não for filho isolado do
 // runner ou se o registro já tiver qualquer nome real/sintético no início (contaminação ou execução compartilhada).
 // O teste de transporte (retries=1 no envio HTTP) fica em packages/providers/tests/openai-transport-retries.test.ts.
-// Cada teste usa um nome sintético exclusivo, sem dependência de ordem; a limpeza nunca invoca provider.
+// Cada caso registra um dublê sob o identificador canônico e restaura o sentinela ao terminar.
 
 const LAWYER =
   "Sou advogado e gostaria de saber como a EIAH pode me ajudar a melhorar a produtividade do meu escritório, identificar oportunidades de automação e acompanhar mudanças na legislação. O que você recomenda para começar?";
@@ -36,15 +36,9 @@ const lawyerInterpretation: FrontDoorDiscoveryInterpretation = {
 };
 const request = (message = LAWYER) => frontDoorDiscoveryRequestSchema.parse({ message, profile: null });
 
-const SYNTHETIC_PROVIDER = "synthetic-p32-discovery";
-const SYNTHETIC_PROVIDER_EFFORT = "synthetic-p321-effort";
-const SYNTHETIC_PROVIDER_NOCAP = "synthetic-p322-nocap";
-const SYNTHETIC_PROVIDER_CAP = "synthetic-p322-cap";
-const SYNTHETIC_PROVIDER_NAMES = [SYNTHETIC_PROVIDER, SYNTHETIC_PROVIDER_EFFORT, SYNTHETIC_PROVIDER_NOCAP, SYNTHETIC_PROVIDER_CAP];
 const REAL_PROVIDER_NAMES = ["openai", "anthropic", "gemini", "deepseek"];
-// Pré-condição de produção do executeLlmStep: algum nome de provider real registrado. Sem credenciais, usa-se um SENTINELA
-// fail-closed sob "openai", só neste processo isolado: recusa toda chamada e conta tentativas (precisa terminar em zero).
-// Os modelos dos testes usam prefixos sintéticos; nada é roteado para o sentinela. Independe da ordem dos testes.
+// O sentinela detecta envios sem dublê configurado no processo isolado.
+afterEach(() => { llmRegistry.register(OPENAI_SENTINEL); });
 let sentinelCalls = 0;
 const OPENAI_SENTINEL: LLMProvider = {
   name: "openai",
@@ -70,7 +64,7 @@ function restoreNetwork() {
 before(async () => {
   try {
     assert.ok(process.env.NODE_TEST_CONTEXT, "esta suíte exige processo filho isolado do node --test (sem --test-isolation=none)");
-    for (const name of [...REAL_PROVIDER_NAMES, ...SYNTHETIC_PROVIDER_NAMES]) {
+    for (const name of REAL_PROVIDER_NAMES) {
       assert.equal(llmRegistry.has(name), false, `registro não está limpo no início do processo: ${name}`);
     }
     for (const key of envKeys) delete process.env[key];
@@ -92,7 +86,7 @@ after(async () => {
     // Sem credenciais, nenhum provider real pode ter sido registrado pelo runtime central durante a suíte.
     // Nenhum provider real registrado: "openai" continua sendo o sentinela, nunca chamado; os demais nomes reais ausentes.
     assert.equal(llmRegistry.get("openai"), OPENAI_SENTINEL, "o sentinela foi substituído por outro provider");
-    assert.equal(sentinelCalls, 0, "nenhuma chamada roteada para nome de provider real");
+    assert.equal(sentinelCalls, 0, "nenhuma chamada ao sentinela");
     for (const name of REAL_PROVIDER_NAMES.filter((item) => item !== "openai")) {
       assert.equal(llmRegistry.has(name), false, `provider real registrado na suíte: ${name}`);
     }
@@ -106,12 +100,12 @@ test("runtime central: executeLlmStep com retries=1 faz uma única tentativa e d
   let attempts = 0;
   const seen: ChatCompletionRequest[] = [];
   llmRegistry.register({
-    name: SYNTHETIC_PROVIDER,
+    name: "openai",
     chatCompletion: async (req: ChatCompletionRequest) => {
       attempts++;
       seen.push(req);
       if (req.metadata?.failOnce && attempts === 1) {
-        throw new LLMProviderError({ provider: "openai", model: "gpt-4.1", providerType: "server_error", httpStatus: 503 });
+        throw new LLMProviderError({ provider: "openai", model: req.model, providerType: "server_error", httpStatus: 503 });
       }
       return {
         id: "chatcmpl_synthetic_runtime",
@@ -121,12 +115,12 @@ test("runtime central: executeLlmStep com retries=1 faz uma única tentativa e d
         raw: {},
         finishReason: "stop",
         provider: "openai",
-        model: "gpt-4.1",
+        model: req.model,
         usage: { promptTokens: 650, completionTokens: 110, totalTokens: 760 },
       };
     },
   });
-  const profile = { model: `${SYNTHETIC_PROVIDER}:modelo-sintetico`, maxTokens: 350, systemPrompt: FRONT_DOOR_DISCOVERY_SYSTEM_PROMPT, knowledgePolicy: { llmUsageMode: "open_reasoning_restricted" as const, maskingPolicy: "required" as const } };
+  const profile = { model: "openai:gpt-6-luna", maxTokens: 350, systemPrompt: FRONT_DOOR_DISCOVERY_SYSTEM_PROMPT, knowledgePolicy: { llmUsageMode: "open_reasoning_restricted" as const, maskingPolicy: "required" as const } };
   const response = await executeLlmStep({ profile, userPrompt: buildFrontDoorDiscoveryPrompt(request()), retries: 1, metadata: { source: "front-door-discovery-intake", maskSensitiveBeforeLlm: true } });
   assert.equal(attempts, 1);
   assert.equal(seen[0].retries, 1, "executeLlmStep repassa retries=1 ao runCompletion (transporte: packages/providers/tests/openai-transport-retries.test.ts)");
@@ -141,18 +135,18 @@ test("runtime central: executeLlmStep com retries=1 faz uma única tentativa e d
   assert.equal(attempts, 1, "tentativa única: falha transitória não é repetida quando retries=1");
 });
 
-test("runtime central: reasoningEffort chega ao adapter só quando configurado", async () => {
+test("runtime central: reasoningEffort explícito e ausência no modelo legado", async () => {
   const seen: ChatCompletionRequest[] = [];
   llmRegistry.register({
-    name: SYNTHETIC_PROVIDER_EFFORT,
+    name: "openai",
     chatCompletion: async (req: ChatCompletionRequest) => {
       seen.push(req);
       return { id: "c", completionId: "c", output: JSON.stringify(lawyerInterpretation), raw: {}, finishReason: "stop", provider: "openai", model: "gpt-6-luna" };
     },
   });
   const base = { maxTokens: 350, systemPrompt: "s", knowledgePolicy: { maskingPolicy: "required" as const } };
-  await executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_EFFORT}:gpt-6-luna`, reasoningEffort: "none" }, userPrompt: "x", retries: 1 });
-  await executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_EFFORT}:gpt-4.1` }, userPrompt: "x", retries: 1 });
+  await executeLlmStep({ profile: { ...base, model: "openai:gpt-6-luna", reasoningEffort: "none" }, userPrompt: "x", retries: 1 });
+  await executeLlmStep({ profile: { ...base, model: "openai:gpt-4.1" }, userPrompt: "x", retries: 1 });
   assert.equal(seen[0].reasoningEffort, "none");
   assert.equal("reasoningEffort" in seen[1], false);
 });
@@ -161,20 +155,23 @@ test("P3.2.2 runtime central: saída estruturada obrigatória bloqueia ANTES do 
   const seen: ChatCompletionRequest[] = [];
   const reply = (provider: string) => async (req: ChatCompletionRequest) => {
     seen.push(req);
-    return { id: "c", completionId: "c", output: JSON.stringify(lawyerInterpretation), raw: {}, finishReason: "stop", provider, model: "m" };
+    return { id: "c", completionId: "c", output: JSON.stringify(lawyerInterpretation), raw: {}, finishReason: "stop", provider, model: req.model };
   };
-  llmRegistry.register({ name: SYNTHETIC_PROVIDER_NOCAP, chatCompletion: reply(SYNTHETIC_PROVIDER_NOCAP) });
-  llmRegistry.register({ name: SYNTHETIC_PROVIDER_CAP, capabilities: { structuredOutputs: ["json_schema_strict", "text"], structuredOutputsUnsupportedModelPrefixes: ["ft:"] },
-    chatCompletion: reply(SYNTHETIC_PROVIDER_CAP) });
+  const noCap = { name: "openai", chatCompletion: reply("openai") };
+  llmRegistry.register(noCap);
   const base = { maxTokens: 350, systemPrompt: "s", knowledgePolicy: { maskingPolicy: "required" as const } };
-  await assert.rejects(executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_NOCAP}:m` }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT }),
+  await assert.rejects(executeLlmStep({ profile: { ...base, model: "openai:gpt-6-luna" }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT }),
     (error) => error instanceof StructuredOutputUnsupportedError);
-  await assert.rejects(executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_CAP}:ft:modelo-ajustado` }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT }),
+  llmRegistry.register({ ...noCap, capabilities: {
+    structuredOutputs: ["json_schema_strict", "text"], structuredOutputsUnsupportedModelPrefixes: ["gpt-4.1"],
+  } });
+  await assert.rejects(executeLlmStep({ profile: { ...base, model: "openai:gpt-4.1" }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT }),
     (error) => error instanceof StructuredOutputUnsupportedError);
   assert.equal(seen.length, 0, "nenhum envio ao adapter");
-  const response = await executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_CAP}:m` }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT });
+  const response = await executeLlmStep({ profile: { ...base, model: "openai:gpt-6-luna" }, userPrompt: "x", retries: 1, responseFormat: FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT });
   assert.deepEqual(seen[0].responseFormat, FRONT_DOOR_DISCOVERY_RESPONSE_FORMAT, "formato repassado ao adapter compatível");
   assert.equal(response.finishReason, "stop");
-  await executeLlmStep({ profile: { ...base, model: `${SYNTHETIC_PROVIDER_NOCAP}:m` }, userPrompt: "x", retries: 1 });
+  llmRegistry.register(noCap);
+  await executeLlmStep({ profile: { ...base, model: "openai:gpt-6-luna" }, userPrompt: "x", retries: 1 });
   assert.equal("responseFormat" in seen[1], false, "consumidor legado sem saída estruturada segue funcionando");
 });

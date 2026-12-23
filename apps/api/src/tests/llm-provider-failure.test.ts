@@ -9,9 +9,12 @@ import type { LLMProvider } from "@eiah/core/llm/LLMProvider";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "@eiah/core/llm/types";
 import { llmRegistry } from "@eiah/core/llm/LLMRegistry";
 import { getRootStructuredLogger } from "@eiah/core/logging/logger";
-import { executeLlmStep } from "../orchestrator/llmExecutor";
+import * as executor from "../orchestrator/llmExecutor";
+import * as modelPolicy from "../services/modelPolicy";
 import { resolveImobPropertyCaptureTurn } from "../services/imob/crm/imobCrmTurnEngine";
 import { IMOB_PROPERTY_CAPTURE_POLICY, type ImobPropertyCaptureRequest } from "@eiah/contracts";
+
+const { executeLlmStep } = executor;
 
 // Inject the existing public provider contract through the central registry.
 // Adapter-specific HTTP parsing and metadata extraction are tested by its owning package.
@@ -99,7 +102,9 @@ test("diagnóstico: política e seleção falham com etapa/correlação, antes d
   assert.deepEqual(policyFailure.failure, { category: "internal", code: "policy_check_failed" });
   events.length = 0;
   await assert.rejects(executeLlmStep({ profile, userPrompt: "private synthetic prompt",
-    metadata: { ...diagnosticMetadata, provider: "synthetic-unregistered" } }));
+    metadata: { ...diagnosticMetadata, provider: "synthetic-unregistered" } }), /PROVIDER_CONFLICT/);
+  assert.ok(events.some(e => e.msg === "llm.executor.failure" && e.stage === "policy_check"));
+  await assert.rejects(runCompletion({ ...request, metadata: { ...diagnosticMetadata, provider: "synthetic-unregistered" } }));
   const failure = events.find((event) => event.msg === "llm.completion.error");
   assert.ok(failure);
   assert.equal(failure.stage, "provider_resolution");
@@ -212,7 +217,9 @@ test("IDs: executor e capacidade preservam chave do breakdown; ausência bloquei
   const writes: Array<Record<string, unknown>> = [];
   const ledgerKeys = new Set<string>();
   const consumer = loadConsumer(new URL("../services/capabilityExecution.ts", import.meta.url), {
-    "../orchestrator/llmExecutor": { executeLlmStep },
+    "../orchestrator/llmExecutor": executor,
+    "@eiah/core/llm/LLMProviderError": { isLLMProviderError },
+    "./modelPolicy": modelPolicy,
     "./billing": { recordRunUsageBreakdown: async (value: Record<string, unknown>) => {
       writes.push(value); const key = JSON.stringify([value.runId, value.requestId, value.meterType]);
       const inserted = !ledgerKeys.has(key); ledgerKeys.add(key); return { inserted, item: value };
@@ -289,4 +296,54 @@ test("composição: req.retries legado é preservado e a política guiada contin
     }));
     assert.equal(calls, expected);
   }
+});
+
+test("fallback exige concessão do servidor e falha transitória, sem duplicar cobrança", async () => {
+  const calls: string[] = [];
+  const writes: number[] = [];
+  let mode = "transient";
+  const transient = () => new LLMProviderError({ provider: "openai", model: "gpt-4.1", httpStatus: 503 });
+  const consumer = loadConsumer(new URL("../services/capabilityExecution.ts", import.meta.url), {
+    "../orchestrator/llmExecutor": executor,
+    "@eiah/core/llm/LLMProviderError": { isLLMProviderError },
+    "./modelPolicy": modelPolicy,
+    "./billing": { recordRunUsageBreakdown: async (row: { totalTokens: number }) => {
+      writes.push(row.totalTokens);
+      if (mode === "billing") throw transient();
+    } },
+  });
+  const capability = consumer.executeCapability;
+  const plan = consumer.buildCapabilityExecutionPlan;
+  assert.ok(typeof capability === "function" && typeof plan === "function");
+  const params = { profile, userPrompt: "synthetic", request: { capability: "chat_response", vertical: "core",
+    context: { runId: "run" }, policyContext: { tenantId: "test", workspaceId: "test" } } };
+  const grant = { fallbackModelId: modelPolicy.DEFAULT_MODEL_ID };
+  assert.equal(plan({ ...params, metadata: grant }).routes.length, 1);
+  assert.equal(plan({ ...params, profile: { ...profile, model: "" } }).routes[0].model, modelPolicy.DEFAULT_MODEL_ID);
+  assert.equal(plan({ ...params, metadata: { requiresConfirmation: true } }, grant).routes.length, 1);
+  assert.equal(plan({ ...params, metadata: { agentId: "guardian" } }, grant).routes.length, 1);
+  assert.equal(plan({ ...params, profile: { ...profile, knowledgePolicy: { fallbackPolicy: "block" } } }, grant).routes.length, 1);
+  assert.equal(plan(params, { ...grant, budget: { inputTokenCeiling: 100, budgetMicroUsd: 500 } }).routes.length, 1);
+  assert.throws(() => plan(params, { fallbackModelId: "gemini:gemini-1.5-flash" }), /MODEL_SHUTDOWN/);
+  assert.throws(() => plan(params, { fallbackModelId: "openai:gpt-6.3-astra" }), /MODEL_ESCALATION_NOT_AUTHORIZED/);
+  assert.throws(() => plan({ ...params, metadata: { provider: "gemini" } }), /PROVIDER_NOT_ALLOWED/);
+
+  register(async req => {
+    calls.push(req.model);
+    assert.equal(req.retries, 1);
+    if (mode === "quota") throw quotaFailure(req);
+    if (mode === "auth") throw new LLMProviderError({ provider: "openai", model: req.model, httpStatus: 401 });
+    if (mode === "transient" && req.model === "gpt-4.1") throw transient();
+    return { ...success, model: req.model, usage: { promptTokens: 12, completionTokens: 7, cachedTokens: 4 } };
+  });
+  const result = await capability(params, grant);
+  assert.equal(result.status, "fallback_used");
+  assert.deepEqual(calls, ["gpt-4.1", "gpt-6-luna"]);
+  assert.deepEqual(writes, [19]);
+  for (mode of ["quota", "auth", "billing"]) {
+    const before = calls.length;
+    await assert.rejects(capability(params, grant), isLLMProviderError);
+    assert.equal(calls.length, before + 1);
+  }
+  assert.deepEqual(writes, [19, 19]);
 });

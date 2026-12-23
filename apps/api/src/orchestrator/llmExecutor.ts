@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_ID, calculateModelCostUsd, resolveModelForExecution, type ModelResolution } from "../services/modelPolicy";
 import { runCompletion } from "@eiah/core/llm/completionEngine";
 import { createLogger } from "@eiah/core/logging/logger";
 import { llmFailureDiagnostic, llmDiagnosticIdentifier, type LLMInternalStage } from "@eiah/core/llm/LLMProviderError";
@@ -10,12 +11,15 @@ import { fullMask, maskText } from "../services/masker";
 export type LlmExecutorParams = {
   transportPolicy?: "imob_guided_single_attempt";
   profile: {
+    agent?: string;
     model: string;
     maxTokens?: number;
     /** Opcional, definido pelo servidor (nunca pela entrada do usuário). Ausente = comportamento legado do adapter. */
     reasoningEffort?: "none" | "low" | "medium" | "high";
     systemPrompt: string;
     knowledgePolicy?: {
+      conflictResolution?: "fail_closed" | "use_primary" | "human_review";
+      fallbackPolicy?: "block" | "approved_snapshot" | "human_review";
       llmUsageMode?:
         | "none"
         | "format_only"
@@ -42,7 +46,14 @@ export class StructuredOutputUnsupportedError extends Error {
   }
 }
 
+/** Second argument supplied by server code only. Never spread request metadata here. */
+export type ExecutionGrant = {
+  authorizedModelId?: string;
+  budget?: { inputTokenCeiling: number; budgetMicroUsd: number };
+};
+
 export type LlmExecutorResult = {
+  estimatedCostUsd?: number;
   outputText: string;
   rawResponse: unknown;
   traceId?: string;
@@ -156,12 +167,30 @@ function isGroundedMetadata(metadata?: Record<string, unknown>) {
   });
 }
 
-function isCriticalExecution(metadata?: Record<string, unknown>) {
+export function isCriticalExecution(metadata?: Record<string, unknown>) {
   if (!metadata) return false;
   if (metadata.txIdRequired === true) return true;
   if (metadata.approvalRequired === true) return true;
   if (metadata.criticalExecution === true) return true;
-  return metadata.tier === "HIGH";
+  if (metadata.requiresApproval === true || metadata.requiresConfirmation === true || metadata.requires_confirmation === true) return true;
+  return [metadata.tier, metadata.riskTier].some(t => typeof t === "string" && /^(high|critical)$/i.test(t.trim()));
+}
+
+export function isGuardian(profile: LlmExecutorParams["profile"], metadata?: LlmExecutorParams["metadata"]) {
+  return [profile.agent, metadata?.agentId, metadata?.agent].some(id =>
+    typeof id === "string" && id.trim().toLowerCase() === "guardian");
+}
+
+/** Budget is for a single dispatch using a server-supplied upper bound, including framing. */
+function checkBudget(policy: ModelResolution, maxTokens: number | undefined,
+  budget: NonNullable<ExecutionGrant["budget"]>, promptBytes: number) {
+  const { inputTokenCeiling: input, budgetMicroUsd: limit } = budget;
+  const { pricing, contextWindow, maxOutputTokens } = policy.entry;
+  if (!pricing || !maxTokens || ![input, limit, maxTokens].every(n => Number.isSafeInteger(n) && n > 0)
+    || input < promptBytes || (contextWindow && input + maxTokens > contextWindow)
+    || (maxOutputTokens && maxTokens > maxOutputTokens)) throw new Error("INVALID_MODEL_BUDGET");
+  const cost = Math.ceil(input * pricing.inputPerMTok + maxTokens * pricing.outputPerMTok);
+  if (!Number.isSafeInteger(cost) || cost > limit) throw new Error("MODEL_BUDGET_EXCEEDED");
 }
 
 function getDeterministicResponse(metadata?: Record<string, unknown>) {
@@ -228,7 +257,7 @@ export async function executeLlmStep({
   transportPolicy,
   retries,
   responseFormat,
-}: LlmExecutorParams): Promise<LlmExecutorResult> {
+}: LlmExecutorParams, grant: ExecutionGrant = {}): Promise<LlmExecutorResult> {
   const traceId = llmDiagnosticIdentifier(metadata?.traceId);
   const diagnosticLogger = metadata?.source === "imob-property-capture-intake"
     ? createLogger({ component: "llm-executor", traceId }) : undefined;
@@ -236,6 +265,13 @@ export async function executeLlmStep({
   let stage: LLMInternalStage = "policy_check";
   diagnosticLogger?.info({ stage, modelRequested: llmDiagnosticIdentifier(profile.model) }, "llm.executor.enter");
   try {
+    const guardian = isGuardian(profile, metadata);
+    if (guardian && profile.knowledgePolicy?.llmUsageMode !== "none") {
+      if (isCriticalExecution(metadata)) throw new Error("knowledge_policy.blocked: external LLM disallowed for critical execution");
+      if (profile.knowledgePolicy?.llmUsageMode !== "disallowed_for_critical_execution" ||
+          profile.knowledgePolicy.maskingPolicy !== "required" || profile.knowledgePolicy.provenancePolicy !== "required" ||
+          profile.knowledgePolicy.conflictResolution !== "fail_closed" || profile.knowledgePolicy.fallbackPolicy !== "block") throw new Error("GUARDIAN_POLICY_INVALID");
+    }
     assertKnowledgePolicy({ profile, userPrompt, metadata });
 
     const deterministicResponse = getDeterministicResponse(metadata);
@@ -254,6 +290,28 @@ export async function executeLlmStep({
       };
     }
 
+    const resolution = resolveModelForExecution({
+      model: profile.model, now: new Date(), reasoningEffort: profile.reasoningEffort,
+      escalationAuthorized: !guardian && grant.authorizedModelId === profile.model && profile.model.includes(":"),
+      requiredCapabilities: { structuredOutputs: responseFormat?.required === true },
+    });
+    if ("unmanaged" in resolution) throw new Error("PROVIDER_NOT_ALLOWED");
+    if (metadata?.provider !== undefined && metadata.provider !== resolution.provider) {
+      throw new Error("PROVIDER_CONFLICT");
+    }
+    const budget = grant.budget;
+    if (resolution.entry.state === "active" && resolution.id !== DEFAULT_MODEL_ID && !budget) {
+      throw new Error("ESCALATION_BUDGET_REQUIRED");
+    }
+    const maskingEnabled = shouldMask(profile.knowledgePolicy, metadata);
+    const sanitizedPrompt = maskingEnabled ? sanitizeTextForLlm(userPrompt) : { text: userPrompt, flags: [] as string[] };
+    if (budget) {
+      checkBudget(resolution, profile.maxTokens, budget, Buffer.byteLength(sanitizedPrompt.text) +
+        Buffer.byteLength(profile.systemPrompt) + (responseFormat ? Buffer.byteLength(JSON.stringify(responseFormat)) : 0));
+      retries = 1;
+    }
+    profile = { ...profile, model: resolution.id, reasoningEffort: resolution.reasoning.value };
+    metadata = { ...metadata, provider: resolution.provider };
     stage = "provider_registration";
     diagnosticLogger?.info({ stage }, "llm.executor.stage");
     ensureProvidersRegistered();
@@ -268,8 +326,6 @@ export async function executeLlmStep({
     }
     stage = "prompt_preparation";
 
-    const maskingEnabled = shouldMask(profile.knowledgePolicy, metadata);
-    const sanitizedPrompt = maskingEnabled ? sanitizeTextForLlm(userPrompt) : { text: userPrompt, flags: [] };
     const sanitizedMetadataResult = maskingEnabled
       ? sanitizeMetadataForLlm(metadata ?? {})
       : { value: metadata, flags: [] as string[] };
@@ -296,6 +352,7 @@ export async function executeLlmStep({
       { role: "user", content: sanitizedPrompt.text },
     ];
 
+    sanitizedMetadata.provider = resolution.provider;
     stage = "provider_execution";
     const response = await runCompletion({
       model: profile.model,
@@ -309,7 +366,14 @@ export async function executeLlmStep({
       metadata: sanitizedMetadata,
     });
 
+    const usage = response.usage;
+    const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+    const estimate = valid(usage?.promptTokens) && valid(usage?.completionTokens) && valid(usage?.cachedTokens ?? 0)
+      ? calculateModelCostUsd(resolution.entry, {
+          inputTokens: usage.promptTokens, outputTokens: usage.completionTokens, cachedInputTokens: usage.cachedTokens,
+        }) : null;
     return {
+      ...(estimate !== null ? { estimatedCostUsd: estimate } : {}),
       outputText: response.output,
       rawResponse: response.raw,
       traceId: typeof sanitizedMetadata.traceId === "string" && sanitizedMetadata.traceId.trim() ? sanitizedMetadata.traceId : undefined,

@@ -1,6 +1,7 @@
+import { isLLMProviderError } from "@eiah/core/llm/LLMProviderError";
+import { DEFAULT_MODEL_ID, resolveModelForExecution } from "./modelPolicy";
 import type { ChatCompletionUsage } from "@eiah/core/llm/types";
-import { executeLlmStep, type LlmExecutorParams, type LlmExecutorResult } from "../orchestrator/llmExecutor";
-import { recordRunUsageBreakdown } from "./billing";
+import { executeLlmStep, isCriticalExecution, isGuardian, type ExecutionGrant, type LlmExecutorParams, type LlmExecutorResult } from "../orchestrator/llmExecutor";
 
 export const CANONICAL_CAPABILITIES = [
   "chat_response",
@@ -32,6 +33,7 @@ export type CapabilityRequest = {
 
 export type CapabilityResult = {
   status: CapabilityExecutionStatus;
+  estimatedCostUsd?: number;
   output: Record<string, unknown>;
   providerUsed?: string;
   modelUsed?: string;
@@ -71,73 +73,19 @@ export type CapabilityExecutionPlan = {
   };
 };
 
-type CapabilityRoutingPolicyDefinition = {
-  defaultProvider: CapabilityProvider;
-  defaultModelEnv?: string;
-  defaultModelFallback: string;
-  fallbackProvider?: CapabilityProvider;
-  fallbackModelEnv?: string;
-  fallbackModelFallback?: string;
-};
+/** An explicit grant from the caller, never derived from user-controlled request fields. */
+export type CapabilityGrant = ExecutionGrant & { fallbackModelId?: string };
 
-const CAPABILITY_POLICY: Record<CanonicalCapability, CapabilityRoutingPolicyDefinition> = {
-  chat_response: {
-    defaultProvider: "openai",
-    defaultModelEnv: "CAPABILITY_CHAT_RESPONSE_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
-    fallbackProvider: "gemini",
-    fallbackModelEnv: "CAPABILITY_CHAT_RESPONSE_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
-  },
-  history_summary: {
-    defaultProvider: "openai",
-    defaultModelEnv: "CAPABILITY_HISTORY_SUMMARY_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
-    fallbackProvider: "gemini",
-    fallbackModelEnv: "CAPABILITY_HISTORY_SUMMARY_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
-  },
-  document_classification: {
-    defaultProvider: "openai",
-    defaultModelEnv: "CAPABILITY_DOCUMENT_CLASSIFICATION_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
-    fallbackProvider: "gemini",
-    fallbackModelEnv: "CAPABILITY_DOCUMENT_CLASSIFICATION_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
-  },
-  property_extraction: {
-    defaultProvider: "openai",
-    defaultModelEnv: "CAPABILITY_PROPERTY_EXTRACTION_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
-    fallbackProvider: "gemini",
-    fallbackModelEnv: "CAPABILITY_PROPERTY_EXTRACTION_FALLBACK_MODEL",
-    fallbackModelFallback: "gemini-1.5-flash",
-  },
-  hallucination_judgment: {
-    defaultProvider: "openai",
-    defaultModelEnv: "JUDGE_MODEL",
-    defaultModelFallback: "gpt-4o-mini",
-    fallbackProvider: "anthropic",
-    fallbackModelEnv: "CAPABILITY_HALLUCINATION_JUDGMENT_FALLBACK_MODEL",
-    fallbackModelFallback: "claude-3-5-haiku-latest",
-  },
+const MODEL_ENV: Record<CanonicalCapability, string> = {
+  chat_response: "CAPABILITY_CHAT_RESPONSE_MODEL",
+  history_summary: "CAPABILITY_HISTORY_SUMMARY_MODEL",
+  document_classification: "CAPABILITY_DOCUMENT_CLASSIFICATION_MODEL",
+  property_extraction: "CAPABILITY_PROPERTY_EXTRACTION_MODEL",
+  hallucination_judgment: "JUDGE_MODEL",
 };
-
-function withProviderPrefix(provider: CapabilityProvider, model: string) {
-  return model.includes(":") ? model : `${provider}:${model}`;
-}
 
 function stripProviderPrefix(model: string) {
   return model.includes(":") ? model.split(":").slice(1).join(":") : model;
-}
-
-function resolveProviderFromModel(model: string, fallback: CapabilityProvider): CapabilityProvider {
-  if (!model.includes(":")) return fallback;
-  const provider = model.split(":")[0];
-  if (provider === "openai" || provider === "anthropic" || provider === "gemini" || provider === "deepseek") {
-    return provider;
-  }
-  return fallback;
 }
 
 function buildCapabilityMetadata(
@@ -196,6 +144,7 @@ function normalizeCapabilityResult(
       : llmResult.modelUsed;
 
   return {
+    estimatedCostUsd: llmResult.estimatedCostUsd,
     status: fallbackUsed ? "fallback_used" : "ok",
     output: {
       text: llmResult.outputText,
@@ -234,8 +183,9 @@ async function recordCapabilityUsage(
   const usage = llmResult.usage ?? null;
   const totalTokens =
     usage?.totalTokens ??
-    (usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0) + (usage?.cachedTokens ?? 0);
+    (usage?.promptTokens ?? 0) + (usage?.completionTokens ?? 0);
 
+  const { recordRunUsageBreakdown } = await import("./billing");
   await recordRunUsageBreakdown({
     tenantId,
     workspaceId,
@@ -265,90 +215,75 @@ async function recordCapabilityUsage(
   });
 }
 
-export function buildCapabilityExecutionPlan(params: CapabilityExecutionParams): CapabilityExecutionPlan {
-  const policy = CAPABILITY_POLICY[params.request.capability];
-  const explicitModel = params.profile.model?.trim();
-
-  if (explicitModel) {
-    const explicitProvider = resolveProviderFromModel(explicitModel, policy.defaultProvider);
-    return {
-      capability: params.request.capability,
-      routes: [
-        {
-          provider: explicitProvider,
-          model: withProviderPrefix(explicitProvider, explicitModel),
-          reason: "profile_override",
-        },
-      ],
-      routingPolicy: {
-        fallbackEnabled: false,
-        defaultProvider: explicitProvider,
-      },
-    };
+export function buildCapabilityExecutionPlan(
+  params: CapabilityExecutionParams, grant: CapabilityGrant = {}
+): CapabilityExecutionPlan {
+  const { profile, request, metadata } = params;
+  const explicit = profile.model?.trim();
+  const selected = explicit || process.env[MODEL_ENV[request.capability]]?.trim() || DEFAULT_MODEL_ID;
+  const local = profile.knowledgePolicy?.llmUsageMode === "none";
+  const now = new Date();
+  const guardian = isGuardian(profile, metadata);
+  const primary = local ? undefined : resolveModelForExecution({
+    model: selected, now, reasoningEffort: profile.reasoningEffort,
+    escalationAuthorized: !guardian && grant.authorizedModelId === selected && selected.includes(":"),
+  });
+  // Only OpenAI has eligible entries in the current catalog. Do not infer another provider.
+  if (primary && ("unmanaged" in primary || primary.provider !== "openai" ||
+      (metadata?.provider !== undefined && metadata.provider !== primary.provider))) {
+    throw new Error("PROVIDER_NOT_ALLOWED");
   }
-
-  const defaultModel = process.env[policy.defaultModelEnv ?? ""]?.trim() || policy.defaultModelFallback;
-  const routes: CapabilityExecutionRoute[] = [
-    {
-      provider: policy.defaultProvider,
-      model: withProviderPrefix(policy.defaultProvider, defaultModel),
-      reason: "capability_default",
-    },
-  ];
-
-  const fallbackModel = process.env[policy.fallbackModelEnv ?? ""]?.trim() || policy.fallbackModelFallback;
-  if (policy.fallbackProvider && fallbackModel) {
-    routes.push({
-      provider: policy.fallbackProvider,
-      model: withProviderPrefix(policy.fallbackProvider, fallbackModel),
-      reason: "capability_fallback",
+  const routes: CapabilityExecutionRoute[] = [{
+    provider: "openai", model: primary?.id ?? (selected.includes(":") ? selected : "openai:" + selected),
+    reason: explicit ? "profile_override" : "capability_default",
+  }];
+  // A capped request cannot reuse its allowance on another attempt. A profile's
+  // fallback policy requires a separate review/snapshot, never a second LLM.
+  if (primary && grant.fallbackModelId && !guardian && !grant.budget &&
+      !profile.knowledgePolicy?.fallbackPolicy && !isCriticalExecution(metadata)) {
+    const next = resolveModelForExecution({
+      model: grant.fallbackModelId, now, reasoningEffort: profile.reasoningEffort,
     });
+    if ("unmanaged" in next || next.provider !== primary.provider || next.id !== grant.fallbackModelId ||
+        next.id === primary.id || next.entry.state !== "active" || !primary.entry.pricing || !next.entry.pricing ||
+        next.entry.pricing.inputPerMTok > primary.entry.pricing.inputPerMTok ||
+        next.entry.pricing.outputPerMTok > primary.entry.pricing.outputPerMTok) {
+      throw new Error("FALLBACK_NOT_ALLOWED");
+    }
+    routes.push({ provider: "openai", model: next.id, reason: "capability_fallback" });
   }
-
   return {
-    capability: params.request.capability,
-    routes,
-    routingPolicy: {
-      fallbackEnabled: routes.length > 1,
-      defaultProvider: policy.defaultProvider,
-      fallbackProvider: policy.fallbackProvider,
-    },
+    capability: request.capability, routes,
+    routingPolicy: { fallbackEnabled: routes.length > 1, defaultProvider: routes[0].provider,
+      fallbackProvider: routes[1]?.provider },
   };
 }
 
-export async function executeCapability(params: CapabilityExecutionParams): Promise<CapabilityResult> {
-  const plan = buildCapabilityExecutionPlan(params);
+export async function executeCapability(
+  params: CapabilityExecutionParams, grant: CapabilityGrant = {}
+): Promise<CapabilityResult> {
+  const plan = buildCapabilityExecutionPlan(params, grant);
   const attemptedRoutes: CapabilityExecutionRoute[] = [];
-  let lastError: unknown = null;
-
   for (const [index, route] of plan.routes.entries()) {
     attemptedRoutes.push(route);
+    let result: LlmExecutorResult;
     try {
-      const result = await executeLlmStep({
-        profile: {
-          ...params.profile,
-          model: route.model,
-        },
+      result = await executeLlmStep({
+        profile: { ...params.profile, model: route.model },
         userPrompt: params.userPrompt,
         metadata: buildCapabilityMetadata(params, route, plan, index),
-      });
-
-      if (!isDeterministicResult(result) && typeof params.request.context.runId === "string" && params.request.context.runId.trim()
-        && params.request.policyContext?.tenantId && params.request.policyContext.workspaceId
-        && !result.requestId?.trim()) throw new CapabilityUsageIdentityUnavailableError();
-
-      await recordCapabilityUsage(params, route, result);
-
-      return normalizeCapabilityResult(route, attemptedRoutes, result, index > 0);
+        ...(plan.routingPolicy.fallbackEnabled ? { retries: 1 } : {}),
+      }, grant);
     } catch (error) {
-      // Repeating generation cannot repair the missing accounting identity.
-      if (error instanceof CapabilityUsageIdentityUnavailableError) throw error;
-      lastError = error;
-      if (index === plan.routes.length - 1) {
-        throw error;
-      }
+      if (!plan.routes[index + 1] || !isLLMProviderError(error) || error.diagnostic.category !== "transient") throw error;
+      continue;
     }
+    // Never repeat a completed generation after an accounting failure.
+    if (!isDeterministicResult(result) && typeof params.request.context.runId === "string" && params.request.context.runId.trim()
+      && params.request.policyContext?.tenantId && params.request.policyContext.workspaceId
+      && !result.requestId?.trim()) throw new CapabilityUsageIdentityUnavailableError();
+    await recordCapabilityUsage(params, route, result);
+    return normalizeCapabilityResult(route, attemptedRoutes, result, index > 0);
   }
-
-  throw lastError instanceof Error ? lastError : new Error("capability_execution.failed_without_result");
+  throw new Error("capability_execution.failed_without_result");
 }

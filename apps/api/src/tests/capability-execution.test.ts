@@ -18,7 +18,7 @@ test("canonical capability list remains stable and explicit", () => {
   ]);
 });
 
-test("buildCapabilityExecutionPlan applies capability defaults and fallback routes", () => {
+test("buildCapabilityExecutionPlan applies the canonical default without implicit fallback", () => {
   delete process.env.CAPABILITY_HISTORY_SUMMARY_MODEL;
   delete process.env.CAPABILITY_HISTORY_SUMMARY_FALLBACK_MODEL;
 
@@ -41,17 +41,12 @@ test("buildCapabilityExecutionPlan applies capability defaults and fallback rout
 
   assert.equal(plan.capability, "history_summary");
   assert.equal(plan.routingPolicy.defaultProvider, "openai");
-  assert.equal(plan.routingPolicy.fallbackEnabled, true);
+  assert.equal(plan.routingPolicy.fallbackEnabled, false);
   assert.deepEqual(plan.routes, [
     {
       provider: "openai",
-      model: "openai:gpt-4o-mini",
+      model: "openai:gpt-6-luna",
       reason: "capability_default",
-    },
-    {
-      provider: "gemini",
-      model: "gemini:gemini-1.5-flash",
-      reason: "capability_fallback",
     },
   ]);
 });
@@ -65,10 +60,15 @@ test("buildCapabilityExecutionPlan preserves explicit profile model as a single 
     },
   };
 
+  assert.throws(() => buildCapabilityExecutionPlan({
+    request, profile: { model: "anthropic:claude-3-5-haiku-latest", systemPrompt: "Judge." },
+    userPrompt: "Judge this.",
+  }), /MODEL_SHUTDOWN/);
+
   const plan = buildCapabilityExecutionPlan({
     request,
     profile: {
-      model: "anthropic:claude-3-5-haiku-latest",
+      model: "openai:gpt-6-luna",
       systemPrompt: "Judge.",
     },
     userPrompt: "Judge this.",
@@ -76,8 +76,8 @@ test("buildCapabilityExecutionPlan preserves explicit profile model as a single 
 
   assert.deepEqual(plan.routes, [
     {
-      provider: "anthropic",
-      model: "anthropic:claude-3-5-haiku-latest",
+      provider: "openai",
+      model: "openai:gpt-6-luna",
       reason: "profile_override",
     },
   ]);
