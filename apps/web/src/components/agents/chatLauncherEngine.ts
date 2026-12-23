@@ -144,6 +144,9 @@ import { buildProposalQuickReplies } from "@/components/agents/proposalQuickRepl
 import { resolveHelpDictionarySnapshot } from "@/components/agents/helpDictionaryResolver";
 import {
   hasExactEiahTutorIntentMatch,
+  eiahReceptionContractV1,
+  eiahGuidanceOptionsContractV1,
+  resolveEiahInformationalOption,
   resolveEiahTutorContractResponse,
   resolveEiahTutorInputPlaceholder,
   resolveEiahTutorRouteQuickReplies,
@@ -154,6 +157,119 @@ import type {
 } from "@/components/agents/proposalTypes";
 import type { ExtractedRec } from "@/utils";
 import type { IntentResult } from "@/hooks/useConversation";
+import { samePresentationScope, type PresentationIdentityV1 } from "@/state/presentationIdentity";
+
+export type LauncherReceptionSelection = {
+  messageId: string;
+  snapshot: MessagePresentationSnapshot;
+  label: string;
+};
+
+/** EIAH resolves reception and subsequent guidance from the same v1 snapshot, before rendering. */
+export function resolveLauncherConversationOptions(params: {
+  messageId: string;
+  content?: string;
+  snapshot?: MessagePresentationSnapshot | null;
+  activeAgentId?: string;
+  activeDomain?: string | null;
+  proposalMode?: boolean;
+  authenticated: boolean;
+  accessContext?: LauncherAccessContext | null;
+}) {
+  const snapshot = params.snapshot;
+  const contract = eiahReceptionContractV1;
+  const options = contract.continuations.slice(0, contract.maxQuickReplies);
+  if (!params.authenticated || normalizeAgentKey(params.activeAgentId ?? "EIAH") !== "eiah" ||
+    (params.activeDomain ?? "core") !== "core" || params.proposalMode || snapshot?.snapshotVersion !== "v1" ||
+    snapshot.compatibilityMode === "legacy_conservative" || snapshot.verticalContext || snapshot.governedRuntime ||
+    snapshot.proposalDomain || snapshot.conversationStage || snapshot.verticalHandoff || snapshot.verticalActivation ||
+    snapshot.verticalApprovalChat || snapshot.verticalAccessNotice || snapshot.frontDoorBilling || snapshot.frontDoorAccessCard ||
+    snapshot.logisticaJourney || snapshot.logisticaPendingDecisions || snapshot.logisticaCase || snapshot.preDuimpCard ||
+    snapshot.imobManagementCard || snapshot.imobHistoryCard || snapshot.agentSwitchRequest ||
+    !Array.isArray(snapshot.quickReplies) || !snapshot.quickReplies.length ||
+    snapshot.quickReplies.some(label => typeof label !== "string")) return null;
+  if (params.messageId === "assistant-eiah-reception-v1") {
+    if (snapshot.routeIntent !== "self_intro" || snapshot.renderVariant !== "self_intro" ||
+      snapshot.quickReplySource !== "agent_contract" || snapshot.quickReplies.length !== options.length ||
+      options.some((option, index) => snapshot.quickReplies[index] !== option.label)) return null;
+    // Frozen P3.1 messages already contain this question: do not duplicate or rewrite history.
+    const heading = params.content?.trim().endsWith(contract.question) ? null : contract.question;
+    return { heading, ...contract.presentation, options: options.map(option => ({ ...option, interaction: "informational_turn" as const })) };
+  }
+  if (snapshot.routeIntent !== "help" || snapshot.renderVariant !== "simple_help" ||
+    snapshot.eiahMode !== "help" || snapshot.showConfidence ||
+    !["agent_contract", "backend_payload", "frontend_copy"].includes(snapshot.quickReplySource ?? "none")) return null;
+  const guidance = snapshot.quickReplies.map(label => {
+    const option = resolveEiahInformationalOption(label, params.accessContext);
+    return option ? { ...option, interaction: "informational_turn" as const } :
+      { label, intentId: "", knowledgeId: "", interaction: "fill_composer" as const };
+  });
+  if (!guidance.some(option => option.interaction === "informational_turn")) return null;
+  return { heading: eiahGuidanceOptionsContractV1.heading, ...eiahGuidanceOptionsContractV1.presentation, options: guidance };
+
+}
+
+// Compatibility export: the same implementation, not another resolver.
+export { resolveLauncherConversationOptions as resolveLauncherReceptionOptions };
+
+export function resolveLauncherConversationOptionFailure() {
+  return { content: eiahGuidanceOptionsContractV1.unavailable };
+}
+
+/** No provider, run, entitlement change or persistence: only a resolved informational presentation. */
+export function resolveLauncherReception(params: {
+  historyHydrated: boolean;
+  messages: ReadonlyArray<{ id: string }>;
+  authenticated: boolean;
+  scope: { userId?: string; tenantId: string; workspaceId: string };
+  identity?: PresentationIdentityV1;
+  activeAgentId?: string;
+  activeDomain?: string;
+  topic?: string | null;
+  domainHint?: string | null;
+  entryHint?: string | null;
+  localHour: number;
+  agentProfile?: Agent | null;
+}) {
+  if (!params.historyHydrated || params.messages.length || !params.authenticated || !params.scope.userId ||
+    !params.scope.tenantId || !params.scope.workspaceId || normalizeAgentKey(params.activeAgentId ?? "EIAH") !== "eiah") return null;
+  if ((params.activeDomain ?? "core") !== "core" || params.topic === "proposal" || params.domainHint || params.entryHint) return null;
+  if (params.identity?.version !== "eiah.user-presentation.v1" || !samePresentationScope(params.identity, params.scope)) return null;
+  const contract = eiahReceptionContractV1;
+  const displayLabel = (value?: string) => {
+    const label = value?.normalize("NFC").trim().replace(/[\u0000-\u001f\u007f]/g, " ");
+    if (!label || label.length > 160 || label.includes("@") ||
+      [params.scope.userId, params.scope.tenantId, params.scope.workspaceId].includes(label) ||
+      /^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(label) || /^(?:usr|user|ten|tenant|workspace)[_:-]/i.test(label)) return null;
+    return label.replace(/([\\`*_[\]{}<>!#|])/g, "\\$1");
+  };
+  const fullName = displayLabel(params.identity?.fullName);
+  const candidate = fullName?.split(/\s+/)[0];
+  const firstName = candidate && /^[\p{L}\p{M}][\p{L}\p{M}'’\-]{0,63}$/u.test(candidate) ? candidate : null;
+  const organization = displayLabel(params.identity?.organizationName);
+  const hour = params.localHour;
+  const greeting = !Number.isInteger(hour) || hour < 0 || hour > 23 ? contract.greetings.neutral :
+    hour >= contract.eveningFrom || hour < contract.morningFrom ? contract.greetings.evening :
+    hour >= contract.afternoonFrom ? contract.greetings.afternoon : contract.greetings.morning;
+  const content = [
+    `${greeting}${firstName ? `, ${firstName}` : ""}! ${contract.welcome}`,
+    contract.identity,
+    ...(organization ? [`${contract.organizationPrefix} ${organization}.`] : []),
+    contract.introduction,
+  ].join("\n\n");
+  const quickReplies = filterResolvedEiahQuickReplies(
+    contract.continuations.slice(0, contract.maxQuickReplies).map((entry) => entry.label), params.scope,
+  );
+  const presentationSnapshot = createLauncherPresentationSnapshot({
+    agentProfile: params.agentProfile ?? null, routeIntent: "self_intro", eiahMode: "help",
+    renderVariant: "self_intro", isHelpCenterMode: true, proposalMode: false,
+    attachmentIntake: resolveAttachmentIntake(params.agentProfile ?? null), resolvedQuickReplies: quickReplies,
+  });
+  return {
+    id: "assistant-eiah-reception-v1", role: "assistant" as const, status: "done" as const, content,
+    presentationSnapshot: { ...presentationSnapshot, quickReplySource: "agent_contract" as const },
+  };
+}
 export {
   buildAgentOverviewReply,
 } from "@/components/agents/agentPresentationResolver";

@@ -554,7 +554,8 @@ export function buildDeterministicHelpReply(input: string): string | null {
     return buildPagesOverviewReply();
   }
 
-  if (normalized.includes("economy") || normalized.includes("oportunidade") || normalized.includes("impacto")) {
+  // P3.2.0: mesma regra do dicionário de páginas — só a menção explícita à página Economy.
+  if (normalized.includes("economy")) {
     return [
       "**Como funciona a página Economy**",
       "",

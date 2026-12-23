@@ -54,7 +54,9 @@ export const PAGE_HELP_DICTIONARY: HelpDictionaryEntry[] = [
     id: "page.economy.overview",
     scope: "page",
     pageId: "economy",
-    matcherTerms: ["como funciona a pagina economy", "como funciona a página economy", "economy", "oportunidade", "impacto"],
+    // P3.2.0: só a menção explícita à página. "oportunidade"/"impacto" soltos sequestravam intenções profissionais
+    // (ex.: "identificar oportunidades de automação") e não identificam a página Economy.
+    matcherTerms: ["como funciona a pagina economy", "como funciona a página economy", "economy", "pagina economy", "página economy"],
     resolve: () => ({
       intentId: "economy_overview",
       content: [
