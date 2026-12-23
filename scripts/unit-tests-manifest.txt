@@ -294,3 +294,4 @@ apps/api/src/services/radarSocial/__tests__/A-contract-validation.test.ts
 apps/api/src/services/signalForward/__tests__/L-radar-signal-result-validator.test.ts
 apps/api/src/services/signalForward/__tests__/P-suggested-prompt-generator.test.ts
 apps/api/src/tests/unknownResultReader.test.ts
+apps/api/src/tests/imob-crm-public-case-context.test.ts

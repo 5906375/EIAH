@@ -128,21 +128,28 @@ export type ImobThreadConversationState = {
 
 export type ImobIntent = "capture" | "match" | "lead" | "visit" | "listing" | "documents" | "proposal" | "deal" | "contract" | "rules" | "commission" | "adjustment";
 
-export type ImobOperationalFlow =
-  | "owner.dedupe_review"
-  | "owner.create"
-  | "property.create"
-  | "property.market_scan"
-  | "listing.activate"
-  | "lead.qualify"
-  | "visit.schedule"
-  | "documents.collect"
-  | "proposal.create"
-  | "deal.review"
-  | "contract.prepare"
-  | "rules.configure"
-  | "commission.settle"
-  | "adjustment.apply";
+export const IMOB_OPERATIONAL_FLOWS = [
+  "owner.dedupe_review",
+  "owner.create",
+  "property.create",
+  "property.market_scan",
+  "listing.activate",
+  "lead.qualify",
+  "visit.schedule",
+  "documents.collect",
+  "proposal.create",
+  "deal.review",
+  "contract.prepare",
+  "rules.configure",
+  "commission.settle",
+  "adjustment.apply",
+] as const;
+
+export type ImobOperationalFlow = (typeof IMOB_OPERATIONAL_FLOWS)[number];
+
+export function isImobOperationalFlow(value: unknown): value is ImobOperationalFlow {
+  return typeof value === "string" && (IMOB_OPERATIONAL_FLOWS as readonly string[]).includes(value);
+}
 
 export type ImobPendingActionStatus =
   | "awaiting_confirmation"
@@ -920,41 +927,50 @@ export type ImobSearchInventoryResponse = {
 
 export type ImobOperationalOwner = "Corretor" | "Jurídico" | "Financeiro" | "Cliente" | "IMOB Ops";
 
-export type ImobCaseJourneyType =
-  | "property_capture"
-  | "lead_qualification"
-  | "proposal"
-  | "visit_follow_up"
-  | "negotiation"
-  | "documentation"
-  | "contract"
-  | "closing"
-  | "commission"
-  | "temporada_rules"
-  | "operations";
+export const IMOB_CASE_JOURNEY_TYPES = [
+  "property_capture",
+  "lead_qualification",
+  "proposal",
+  "visit_follow_up",
+  "negotiation",
+  "documentation",
+  "contract",
+  "closing",
+  "commission",
+  "temporada_rules",
+  "operations",
+] as const;
 
-export type ImobCasePartyRole =
-  | "broker"
-  | "manager"
-  | "owner"
-  | "buyer"
-  | "seller"
-  | "tenant"
-  | "landlord"
-  | "operator";
+export type ImobCaseJourneyType = (typeof IMOB_CASE_JOURNEY_TYPES)[number];
 
-export type ImobCaseCommercialGoal =
-  | "captacao"
-  | "qualificacao"
-  | "proposta"
-  | "visita"
-  | "negociacao"
-  | "documentacao"
-  | "contrato"
-  | "fechamento"
-  | "comissao"
-  | "temporada"
-  | "operacao";
+export const IMOB_CASE_PARTY_ROLES = [
+  "broker",
+  "manager",
+  "owner",
+  "buyer",
+  "seller",
+  "tenant",
+  "landlord",
+  "operator",
+] as const;
+
+export type ImobCasePartyRole = (typeof IMOB_CASE_PARTY_ROLES)[number];
+
+export const IMOB_CASE_COMMERCIAL_GOALS = [
+  "captacao",
+  "qualificacao",
+  "proposta",
+  "visita",
+  "negociacao",
+  "documentacao",
+  "contrato",
+  "fechamento",
+  "comissao",
+  "temporada",
+  "operacao",
+] as const;
+
+export type ImobCaseCommercialGoal = (typeof IMOB_CASE_COMMERCIAL_GOALS)[number];
 
 export type ImobCaseRecommendedAction = {
   id: string;
@@ -1080,7 +1096,19 @@ export type ImobCapabilityRegistrySnapshot = {
   dependsOn: readonly string[];
 };
 
+export type ImobCaseContextInvalidReason = "case_id_missing" | "flow_not_operational" | "stage_missing" | "status_missing";
+
 export type ImobPresentationMetadata = {
+  /**
+   * Falha de REPRESENTAÇÃO do caso: o contexto do caso devolvido pelo CRM não cumpre o contrato público e por isso `caseContext` foi
+   * omitido da resposta, que mantém o desfecho do próprio caminho (consulta, cadastro, etc.). Preserva o `caseId` conhecido e os motivos
+   * para o cliente consultar o caso em vez de perder o vínculo em silêncio.
+   */
+  caseContextDiagnostic?: {
+    reasonCode: "CASE_CONTEXT_INVALID";
+    caseId: string | null;
+    reasons: ImobCaseContextInvalidReason[];
+  };
   confidence?: ImobPresentationConfidence;
   choiceStyle?: ImobPresentationChoiceStyle;
   frontDoorAgentId?: "EIAH" | string;
