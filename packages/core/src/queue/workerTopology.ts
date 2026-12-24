@@ -15,7 +15,9 @@ export type WorkerTopologyReasonCode =
   | "WORKER_TOPOLOGY_RUN_ATIVO_MODE_REQUIRED"
   | "WORKER_TOPOLOGY_RUN_ATIVO_MODE_INVALID"
   | "WORKER_TOPOLOGY_ROLE_RUN_QUEUE_CONFLICT"
-  | "WORKER_TOPOLOGY_ROLE_RUN_ATIVO_CONFLICT";
+  | "WORKER_TOPOLOGY_ROLE_RUN_ATIVO_CONFLICT"
+  | "WORKER_TOPOLOGY_IMOB_CONSUMER_FLAG_INVALID"
+  | "WORKER_TOPOLOGY_OUTBOX_CONSUMER_FLAG_INVALID";
 
 export type WorkerTopologyEnvironment = Record<string, string | undefined>;
 
@@ -24,6 +26,10 @@ export type WorkerTopology = {
   serviceRole: ServiceRole;
   runQueueConsumerMode: RunQueueConsumerMode;
   runAtivoConsumerMode: RunAtivoConsumerMode;
+  apiConsumers: {
+    imobPostRunMutations: boolean;
+    runEventsOutbox: boolean;
+  };
   consumes: {
     runs: boolean;
     runAtivoUniversal: boolean;
@@ -80,7 +86,21 @@ function parseEnum<T extends string>(params: {
   return value as T;
 }
 
-function assertRoleMatrix(topology: Omit<WorkerTopology, "consumes">) {
+function apiConsumerFlag(
+  env: WorkerTopologyEnvironment,
+  key: string,
+  reasonCode: WorkerTopologyReasonCode,
+) {
+  const raw = env[key];
+  // Preserve the existing production API bootstrap; tests remain non-consuming.
+  if (raw === undefined) return env.NODE_ENV !== "test";
+  const value = raw.trim().toLowerCase();
+  if (["true", "1", "on"].includes(value)) return true;
+  if (["false", "0", "off"].includes(value)) return false;
+  throw new WorkerTopologyConfigError(reasonCode, `${key} must be true/false, 1/0 or on/off`);
+}
+
+function assertRoleMatrix(topology: Omit<WorkerTopology, "consumes" | "apiConsumers">) {
   const { serviceRole, runQueueConsumerMode, runAtivoConsumerMode } = topology;
 
   const runQueueModeAllowed =
@@ -152,6 +172,18 @@ export function resolveWorkerTopology(
 
   return {
     ...topology,
+    apiConsumers: {
+      imobPostRunMutations: apiConsumerFlag(
+        env,
+        "IMOB_POST_RUN_MUTATION_WORKER_ENABLED",
+        "WORKER_TOPOLOGY_IMOB_CONSUMER_FLAG_INVALID",
+      ),
+      runEventsOutbox: apiConsumerFlag(
+        env,
+        "RUN_EVENTS_OUTBOX_PROCESSOR_ENABLED",
+        "WORKER_TOPOLOGY_OUTBOX_CONSUMER_FLAG_INVALID",
+      ),
+    },
     consumes: {
       runs:
         (serviceRole === "api" && runQueueConsumerMode === "api-embedded") ||

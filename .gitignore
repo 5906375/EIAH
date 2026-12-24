@@ -40,6 +40,10 @@ coverage/
 docs/*
 !docs/.keep
 !docs/EVIDENCE_INDEX.md
+!docs/marketing/
+docs/marketing/*
+!docs/marketing/brand-kit-derivado-do-produto-v1.md
+!docs/marketing/specs-pecas-linkedin-instagram-v1.md
 !docs/ops/
 !docs/ops/**/
 !docs/ops/**/*.md

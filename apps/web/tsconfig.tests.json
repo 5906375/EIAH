@@ -1,0 +1,10 @@
+{
+  "//": "Programa de TIPAGEM DOS TESTES do web. Herda de tsconfig.json e só difere em: (1) `lib: ES2023`, porque os testes rodam no Node 22 (engines >=22 <23) e usam Array#at, Object.hasOwn e toSorted; (2) `exclude: []`, que substitui o `exclude` herdado (**/*.test.ts e **/*.test.tsx) para incluir todos os testes de apps/web/src; o único padrão herdado era esse, e `include: [src, ...]` não alcança node_modules. Não substitui tsconfig.json, que verifica a tipagem do código do app com as bibliotecas declaradas (ES2021) sem garantir, sozinho, compatibilidade com navegadores. Alcança também os módulos de apps/api e packages que os testes importam.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["DOM", "DOM.Iterable", "ES2023"]
+  },
+  "include": ["src", "../../docs/RunViewer.js", "../../docs/AgentBuilder/RunTimeline.js"],
+  "exclude": []
+}

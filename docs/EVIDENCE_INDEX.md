@@ -1169,6 +1169,8 @@ EVIDÊNCIA: `apps/api/src/index.ts:97-103` + `apps/workers/run-worker/src/index.
 | Assunto | Arquivo | O que prova |
 | --- | --- | --- |
 | Extração documental do design system real (tokens, tipografia, componentes, superfícies-herói) | `ops/evidence/latest/brand-kit-extraction-2026-07-02.md` | Prova por leitura real de `apps/web/tailwind.config.ts`, `apps/web/src/styles.css` e componentes de UI (RunViewer, GovernancePanel, ImobCommandCenter, ImobApprovalContextCard, ThreadPanel, VerticalSelectorBar, WorkbenchPanelCard) que toda cor/fonte/token do brand kit cita `arquivo:linha` real; confirma ausencia de assets estaticos do frontend (zero logo/favicon/icone) e de biblioteca de icones; localiza as 7 superficies-heroi pedidas com rota real; nenhum codigo de produto foi alterado (somente leitura). Status `parcial` — extracao e localizacao evidenciadas; pecas finais de campanha permanecem `proposta` ate producao/aprovacao do CEO. |
+| Brand Kit de Marketing EIAH v1 | `docs/marketing/brand-kit-derivado-do-produto-v1.md` | Paleta, tipografia, elementos visuais e regras de identidade derivadas do produto. |
+| Especificacoes de campanha LinkedIn e Instagram v1 | `docs/marketing/specs-pecas-linkedin-instagram-v1.md` | Cinco templates, 14 pecas e adaptacoes por canal. |
 
 ## Fase 3 — dividas documentadas closure (2026-07-02)
 

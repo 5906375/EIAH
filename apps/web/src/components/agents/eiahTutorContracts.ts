@@ -53,6 +53,40 @@ export type KnowledgeUnitV1 = {
 
 const TUTOR_FALLBACK_INTENT_ID = "platform_overview_fallback";
 
+/** Shared presentation, not a second quick-reply catalogue. EIAH owns both reception and guidance. */
+const eiahInformationalOptionsPresentation = { layout: "stacked", maxWidth: 420, interaction: "informational_turn" } as const;
+
+export const eiahGuidanceOptionsContractV1 = {
+  version: "eiah.guidance-options.v1", agent: "EIAH", heading: "Quer aprofundar algo?",
+  presentation: eiahInformationalOptionsPresentation,
+  eligibleResponseModes: ["concept_explanation", "diagnostic_checklist", "guided_steps"] as readonly TutorResponseMode[],
+  unavailable: "Não consegui concluir esta orientação. Tente novamente pela opção ou continue pela conversa.",
+} as const;
+
+/** EIAH owns spontaneous reception. Additive local contract; existing journeys remain intact. */
+export const eiahReceptionContractV1 = {
+  version: "eiah.reception.v1",
+  agent: "EIAH",
+  morningFrom: 5,
+  afternoonFrom: 12,
+  eveningFrom: 18,
+  greetings: { morning: "Bom dia", afternoon: "Boa tarde", evening: "Boa noite", neutral: "Olá" },
+  welcome: "Boas-vindas à EIAH.",
+  identity: "Sou o EIAH, seu assistente na plataforma.",
+  organizationPrefix: "Você está no ambiente",
+  introduction: "Posso ajudá-lo a conhecer a plataforma, descobrir soluções para sua atividade e orientar seus próximos passos.",
+  question: "Por onde gostaria de começar?",
+  maxQuickReplies: 3,
+  presentation: eiahInformationalOptionsPresentation,
+  unavailable: "Esta opção de recepção não está disponível neste contexto. Continue pela conversa atual.",
+  continuations: [
+    { label: "Conhecer a EIAH", intentId: "platform_overview", knowledgeId: "platform.overview.quick" },
+    { label: "Como funciona a plataforma?", intentId: "top_menu_overview", knowledgeId: "platform.top_menu.quick_overview" },
+    { label: "Explorar soluções para minha atividade", intentId: "next_steps_generic", knowledgeId: "platform.next_steps.generic", discoveryQuestion: "Qual é sua atividade e o que você gostaria de resolver ou melhorar?" },
+    { label: "Começar uma conversa", intentId: "chat_page_overview", knowledgeId: "platform.chat.page.quick" },
+  ],
+} as const;
+
 function buildPastedContextExpandedReply() {
   return {
     intentId: "pasted_context_overview",
@@ -130,7 +164,7 @@ export const intentLibraryV1: IntentLibraryEntryV1[] = [
       "quais páginas",
       "quais paginas",
     ],
-    aliases: ["menu de cima", "barra de menu"],
+    aliases: ["menu de cima", "barra de menu", "Como funciona a plataforma?", "Explique as páginas"],
     mapsToKnowledgeId: "platform.top_menu.quick_overview",
     defaultPatternId: "concept_explanation_short",
   },
@@ -163,7 +197,7 @@ export const intentLibraryV1: IntentLibraryEntryV1[] = [
       "o que dá para fazer no site",
       "o que posso fazer aqui",
     ],
-    aliases: ["visão geral da plataforma", "como funciona o eiah"],
+    aliases: ["visão geral da plataforma", "como funciona o eiah", "Conhecer a EIAH"],
     mapsToKnowledgeId: "platform.overview.quick",
     defaultPatternId: "concept_explanation_short",
   },
@@ -177,7 +211,7 @@ export const intentLibraryV1: IntentLibraryEntryV1[] = [
       "explica agentes",
       "explica chat",
     ],
-    aliases: ["pagina de agentes", "página de agentes", "pagina de chat", "página de chat"],
+    aliases: ["pagina de agentes", "página de agentes", "pagina de chat", "página de chat", "Começar uma conversa"],
     mapsToKnowledgeId: "platform.chat.page.quick",
     defaultPatternId: "concept_explanation_short",
   },
@@ -302,7 +336,7 @@ export const intentLibraryV1: IntentLibraryEntryV1[] = [
       "invoice",
       "cobranca",
     ],
-    aliases: ["cobrança", "fatura", "plano e cobrança"],
+    aliases: ["cobrança", "fatura", "plano e cobrança", "Entender Billing"],
     mapsToKnowledgeId: "billing.overview.quick",
     defaultPatternId: "concept_explanation_short",
   },
@@ -595,7 +629,7 @@ export const intentLibraryV1: IntentLibraryEntryV1[] = [
       "proximos passos",
       "próximos passos",
     ],
-    aliases: ["qual próximo passo", "como seguir agora"],
+    aliases: ["qual próximo passo", "como seguir agora", "Explorar soluções para minha atividade"],
     mapsToKnowledgeId: "platform.next_steps.generic",
     defaultPatternId: "concept_explanation_short",
   },
@@ -2501,4 +2535,22 @@ export function resolveEiahTutorContractResponse(params: {
       ].join("\n"),
     quickReplies: knowledge.nextActions,
   };
+}
+
+
+/** Classify a declared conversational option, never arbitrary free text or an operational command.
+ * Reuses the agent's existing intent/knowledge/policy resolution. Unknown/ambiguous/vertical options stay manual.
+ */
+export function resolveEiahInformationalOption(input: string, accessContext?: LauncherAccessContext | null) {
+  const normalized = normalizeIntentText(input);
+  if (!knowledgeUnitsV1.some(unit => unit.nextActions.some(label => normalizeIntentText(label) === normalized))) return null;
+  const reply = resolveEiahTutorContractResponse({ input, accessContext });
+  if (!reply || reply.intentId.startsWith("policy_") || reply.intentId === TUTOR_FALLBACK_INTENT_ID) return null;
+  const intent = intentLibraryV1.find(entry => isExactTermMatch(entry, normalized) &&
+    (reply.intentId === entry.intentId || reply.intentId === entry.mapsToKnowledgeId.replace(/\./g, "_")));
+  if (!intent) return null;
+  const knowledge = getKnowledgeById(intent.mapsToKnowledgeId);
+  const pattern = getPatternById(intent.defaultPatternId);
+  if (knowledge?.vertical !== "core" || !pattern || !eiahGuidanceOptionsContractV1.eligibleResponseModes.includes(pattern.mode)) return null;
+  return { label: input, intentId: reply.intentId, knowledgeId: knowledge.id };
 }

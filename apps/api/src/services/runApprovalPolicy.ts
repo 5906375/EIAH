@@ -5,8 +5,11 @@ export function inferApprovalStatusFromMetadata(
     return "not_required";
   }
   const record = metadata as Record<string, unknown>;
+  // Contratos de confirmação normalizados (inclui `requiresConfirmation`, enviado pelo launcher). Só elevam a exigência;
+  // a política canônica do servidor fica em runExecutionAuthority.resolveRunApprovalRequirement.
   const requiresApproval =
     record.requiresApproval === true ||
+    record.requiresConfirmation === true ||
     record.requires_confirmation === true ||
     record.approvalRequired === true;
   const riskTier =

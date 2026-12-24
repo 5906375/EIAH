@@ -10,6 +10,7 @@ import {
 } from "./chatPresentationSnapshot.ts";
 import {
   buildDeterministicHelpReply,
+  prepareLauncherRunExecution,
   buildDeterministicImobReply,
   buildEiahQuickReplies,
   buildLauncherPersistenceTelemetry,
@@ -2653,3 +2654,77 @@ test("E2E controlado: ChatAgentLauncher.tsx não contém fetch nem chamadas dire
   }
   assert.ok(source.includes("enrichLauncherDecisionWithImobRuntimeShadow"), "launcher must consume the already-resolved engine decision, not fetch itself");
 });
+
+
+// P3-D.10.2-R5.2 - Rastreabilidade documental
+for (let mask = -1; mask < 8; mask++) {
+  test("R5.2 metadados de ajuda " + mask, async () => {
+    const base = {
+      key: "a",
+      title: "Guia",
+      sourcePath: "guia.md",
+      score: 1,
+      snippet: "Inicio",
+    };
+
+    const fields = [
+      ["docId", "guia"],
+      ["track", "P2"],
+      ["status", "proposta"],
+    ].filter((_, i) => mask >= 0 && (mask & (1 << i)) !== 0);
+
+    const hits = mask < 0 ? [] : [
+      { ...base, ...Object.fromEntries(fields) },
+      {
+        ...base,
+        key: "b",
+        title: "FAQ",
+        sourcePath: "faq.md",
+        snippet: "Fim",
+      },
+    ];
+
+    const original = globalThis.fetch;
+    let calls = 0;
+
+    try {
+      globalThis.fetch = async () => {
+        calls++;
+        return new Response(
+          JSON.stringify({ ok: true, data: { hits } }),
+          { headers: { "Content-Type": "application/json" } }
+        );
+      };
+
+      const result = await prepareLauncherRunExecution({
+        turnInput: "Ajuda",
+        effectiveInput: "Ajuda",
+        routeIntent: "help",
+        eiahMode: "help",
+        isEiahHelpCenter: true,
+        agentProfile: null,
+        requiresConfirmation: false,
+        agentFallback: false,
+      });
+
+      assert.equal(calls, 1);
+      assert.deepEqual(result.helpHits, hits);
+
+      const tags = fields
+        .map(([k, v]) => " [" + k + "=" + v + "]")
+        .join("");
+
+      const expected = mask < 0
+        ? "Nenhum trecho relevante foi encontrado na base interna do EIAH."
+        : "[1] Guia (guia.md)" + tags +
+          "\nTrecho: Inicio\n\n[2] FAQ (faq.md)\nTrecho: Fim";
+
+      assert.equal(
+        result.prompt.split("Base interna consultada:\n").pop(),
+        expected
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+}

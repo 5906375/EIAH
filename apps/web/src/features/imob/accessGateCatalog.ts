@@ -26,8 +26,17 @@ const IMOB_GATE_CATALOG: Record<
   },
 };
 
-export function resolveImobAccessGateCopy(gate: Partial<ImobAccessGateState> | null | undefined) {
-  const reasonCode = gate?.reasonCode ?? "IMOB_ENTITLEMENT_MISSING";
+type GateCatalogReasonCode = keyof typeof IMOB_GATE_CATALOG;
+
+/** O corpo de um 403 vem da rede: `reasonCode` pode ser qualquer string. Só as chaves do catálogo têm copy própria. */
+type ImobAccessGateCopyInput = { reasonCode?: string; message?: string };
+
+function isCatalogReasonCode(value: string): value is GateCatalogReasonCode {
+  return Object.prototype.hasOwnProperty.call(IMOB_GATE_CATALOG, value);
+}
+
+export function resolveImobAccessGateCopy(gate: ImobAccessGateCopyInput | null | undefined) {
+  const reasonCode = gate?.reasonCode && isCatalogReasonCode(gate.reasonCode) ? gate.reasonCode : "IMOB_ENTITLEMENT_MISSING";
   const catalog = IMOB_GATE_CATALOG[reasonCode];
   return {
     title: catalog.title,
