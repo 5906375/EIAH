@@ -452,3 +452,70 @@ test("governança: trava liberada quando a leitura inicial do ledger falha; nenh
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// P3-D.11.5-H.6-E — proveniência documental sintética.
+import { checkDiscoveryProof } from "./support/checkDiscoveryProof";
+import { createHash } from "node:crypto";
+
+{
+  const hash = (v: Buffer | string) =>
+    createHash("sha256").update(v).digest("hex");
+
+  const record = {
+    scenarioId: "SYN",
+    input: "exemplo",
+    result: { outcome: "ok" },
+  };
+
+  const results = Buffer.from(
+    JSON.stringify({ records: [record] })
+  );
+
+  const replay = Buffer.from('{"synthetic":true}');
+
+  const out = {
+    content: "texto",
+    contentSha256: hash("texto"),
+  };
+
+  const f = {
+    ...record,
+    observedEngineOutput: out,
+    provenance: {
+      homologationResultsSha256: hash(results),
+      engineReplaySha256: hash(replay),
+    },
+  };
+
+  const check = checkDiscoveryProof;
+
+  test("H6E referencia integra", () =>
+    assert.equal(check(f, results, replay), "OK"));
+
+  test("H6E homologacao alterada", () =>
+    assert.equal(check(f, replay, replay), "RESULTS_HASH"));
+
+  test("H6E replay alterado", () =>
+    assert.equal(check(f, results, results), "REPLAY_HASH"));
+
+  test("H6E entrada divergente", () =>
+    assert.equal(
+      check({ ...f, input: "outra" }, results, replay),
+      "INPUT"
+    ));
+
+  test("H6E resultado divergente", () =>
+    assert.equal(
+      check({ ...f, result: {} }, results, replay),
+      "RESULT"
+    ));
+
+  test("H6E conteudo alterado", () =>
+    assert.equal(
+      check({
+        ...f,
+        observedEngineOutput: { ...out, content: "outro" },
+      }, results, replay),
+      "CONTENT_HASH"
+    ));
+}

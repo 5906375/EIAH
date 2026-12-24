@@ -817,11 +817,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Build @eiah/contracts for CI unit suite
+        run: pnpm --filter @eiah/contracts build
+
       - name: Build @repo/db for CI unit suite
         run: pnpm --filter @repo/db build
 
       - name: Build @eiah/core for CI unit suite
         run: pnpm --filter @eiah/core build
+
+      - name: Build @eiah/providers for CI unit suite
+        run: pnpm --filter @eiah/providers build
 
       # Lista de arquivos versionada em scripts/unit-tests-manifest.txt (fonte
       # da verdade). Sem services: todos sao Grupo B (unit/mock puro, D14).
