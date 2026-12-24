@@ -98,7 +98,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/eiah_ci?schema=public
           TSX_TSCONFIG_PATH: tsconfig.base.json
-        run: node --import tsx --test-name-pattern=^executeCapability apps/api/src/tests/capability-execution.test.ts
+        run: node --import tsx --test apps/api/src/tests/capability-execution.test.ts
 
       - name: Run Tests
         env:

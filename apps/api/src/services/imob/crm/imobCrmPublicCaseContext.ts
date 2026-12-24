@@ -116,8 +116,8 @@ export function resolvePublicImobCaseContext(context: ImobCrmCaseContext | null 
   if (
     typeof caseId === "string" && caseId.trim().length > 0
     && isImobOperationalFlow(flow)
-    && typeof stage === "string" && stage.length > 0
-    && typeof status === "string" && status.length > 0
+    && typeof stage === "string" && stage.trim().length > 0
+    && typeof status === "string" && status.trim().length > 0
   ) {
     const publicContext: ImobCaseContext = {
       caseId,
@@ -256,7 +256,7 @@ export function resolvePublicImobCaseContext(context: ImobCrmCaseContext | null 
   const reasons: ImobCaseContextInvalidReason[] = [];
   if (typeof caseId !== "string" || caseId.trim().length === 0) reasons.push("case_id_missing");
   if (!isImobOperationalFlow(flow)) reasons.push("flow_not_operational");
-  if (typeof stage !== "string" || stage.length === 0) reasons.push("stage_missing");
-  if (typeof status !== "string" || status.length === 0) reasons.push("status_missing");
+  if (typeof stage !== "string" || stage.trim().length === 0) reasons.push("stage_missing");
+  if (typeof status !== "string" || status.trim().length === 0) reasons.push("status_missing");
   return { status: "invalid", caseId: typeof caseId === "string" && caseId.trim().length > 0 ? caseId : null, reasons };
 }

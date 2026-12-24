@@ -355,3 +355,17 @@ test("E3.5-D6 preserva continuidade do caso e da conversa", () => {
   assert.equal(first.caseContext.threadId, "thread-001");
   assert.equal(first.caseContext.caseId, "case-publico");
 });
+
+// P3-D.12.3
+for (const [name, stage, status, reasons] of [
+  ["etapa em branco", "   ", "open", ["stage_missing"]],
+  ["status em branco", "visit", "\t", ["status_missing"]],
+  ["ambos em branco", "\n", " ", ["stage_missing", "status_missing"]],
+] as const) {
+  test("P3-D.12.3 IMOB " + name, () => {
+    const result = resolvePublicImobCaseContext({
+      caseId: "case-1", flow: "visit.schedule", stage, status,
+    });
+    assert.deepEqual(result, { status: "invalid", caseId: "case-1", reasons });
+  });
+}
