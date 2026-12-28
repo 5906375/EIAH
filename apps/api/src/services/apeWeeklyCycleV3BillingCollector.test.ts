@@ -12,6 +12,7 @@ import {
 } from "./apeWeeklyCycleV3BillingCollector.js";
 import { BILLING_RUN_COST_DEBIT_OPERATION_ID } from "@eiah/core/catalog/governedOperationCatalog";
 import { loadFileAbsolutePath, storedObjectExists } from "./storage.js";
+import { mockPrefixStorage } from "../tests/support/mockPrefixStorage.js";
 
 const { collectBillingRawReceiptV3WithOverrides } = __testing__;
 
@@ -500,4 +501,30 @@ test("architectural anti-drift: the collector contains no reconciliation logic o
 
 test("schema: BILLING_RAW_RECEIPT_SCHEMA_VERSION is a distinct, versioned envelope id", () => {
   assert.equal(BILLING_RAW_RECEIPT_SCHEMA_VERSION, "ape.raw-receipt.billing.v1");
+});
+
+test("collector: prefixed receipt roundtrip, replay and collision", async (t) => {
+  const { data, writes } = mockPrefixStorage(t);
+  const operationId = BILLING_RUN_COST_DEBIT_OPERATION_ID;
+  const run = () => collectBillingRawReceiptV3WithOverrides(
+    currentPrisma,
+    { tenantId: TENANT, workspaceId: WORKSPACE, operationId, observationWindow: WINDOW },
+    { now: FIXED_NOW }
+  );
+  const first = await run();
+  const { ref, digest } = first.receipt;
+  assert.equal(first.alreadyPersisted, false);
+  assert.equal(ref, "staging/uploads/" + TENANT + "/" + WORKSPACE +
+    "/ape-weekly-cycle/" + operationId + "/" + digest + ".json");
+  assert.deepEqual(await reloadAndVerifyBillingRawReceiptV3(ref, digest), first.receipt);
+  const second = await run();
+  assert.equal(second.alreadyPersisted, true);
+  assert.deepEqual(second.receipt, first.receipt);
+  assert.deepEqual(writes, [ref]);
+  const changed = Buffer.from("{}");
+  data.set(ref, Buffer.from(changed));
+  await assert.rejects(reloadAndVerifyBillingRawReceiptV3(ref, digest), /digest mismatch/);
+  await assert.rejects(run(), /storage key collision/);
+  assert.deepEqual(data.get(ref), changed);
+  assert.deepEqual(writes, [ref]);
 });

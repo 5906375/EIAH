@@ -2,20 +2,17 @@ import { createHash } from "node:crypto";
 import { ORACULO_UPLOAD_AGENT, oraculoEvidenceV1Schema, type OraculoEvidenceV1, type OraculoEvidenceLinkV1, type OraculoEvidenceCheckV1, type OraculoPreparationScope } from "@eiah/contracts";
 import type { PrismaClient } from "@repo/db";
 import { findDocumentById } from "../../uploads";
-import { assertSafeStorageKey, loadStoredObject } from "../../storage";
+import { loadStoredObject, matchesStorageScope } from "../../storage";
 
 export class PreparationEvidenceError extends Error {
   constructor(readonly status: 400 | 404 | 409, readonly subreason: string) { super(subreason); }
 }
 const digest = (buffer: Buffer) => createHash("sha256").update(buffer).digest("hex");
-function validStorageScope(storageKey: string, scope: OraculoPreparationScope) {
-  try { return assertSafeStorageKey(storageKey).startsWith(`${scope.tenantId}/${scope.workspaceId}/`); }
-  catch { return false; }
-}
+
 export async function createPreparationEvidence(db: PrismaClient, scope: OraculoPreparationScope, actorRef: string, input: OraculoEvidenceLinkV1): Promise<OraculoEvidenceV1> {
   const document = await findDocumentById({ prisma: db, ...scope, id: input.documentId });
   if (!document || document.agentSlug !== ORACULO_UPLOAD_AGENT) throw new PreparationEvidenceError(404, "document_not_found");
-  if (!validStorageScope(document.storageKey, scope)) throw new PreparationEvidenceError(409, "storage_scope_mismatch");
+  if (!matchesStorageScope(document.storageKey, scope)) throw new PreparationEvidenceError(409, "storage_scope_mismatch");
   const buffer = await loadStoredObject(document.storageKey);
   if (!buffer) throw new PreparationEvidenceError(409, "file_unavailable");
   if (buffer.length !== document.sizeBytes) throw new PreparationEvidenceError(409, "size_mismatch");
@@ -31,7 +28,7 @@ export async function inspectPreparationEvidence(db: PrismaClient, scope: Oracul
   const result = (integrity: OraculoEvidenceCheckV1["integrity"], buffer: Buffer | null = null) => ({ check: { evidence, integrity }, buffer });
   const document = await findDocumentById({ prisma: db, ...scope, id: evidence.documentId });
   if (!document || document.agentSlug !== ORACULO_UPLOAD_AGENT) return result("document_not_found");
-  if (!validStorageScope(document.storageKey, scope) || document.fileName !== evidence.fileName || document.mimeType !== evidence.mimeType
+  if (!matchesStorageScope(document.storageKey, scope) || document.fileName !== evidence.fileName || document.mimeType !== evidence.mimeType
     || document.sizeBytes !== evidence.sizeBytes || document.createdAt.toISOString() !== evidence.uploadedAt) return result("integrity_mismatch");
   const buffer = await loadStoredObject(document.storageKey);
   if (!buffer) return result("file_unavailable");

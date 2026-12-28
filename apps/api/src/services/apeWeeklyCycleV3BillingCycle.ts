@@ -18,7 +18,7 @@ import {
   type ApeWeeklyCycleV3ValidationResult,
 } from "@eiah/core/catalog/apeWeeklyCycleV3Validator";
 import { collectBillingRawReceiptV3, reloadAndVerifyBillingRawReceiptV3 } from "./apeWeeklyCycleV3BillingCollector";
-import { persistBuffer, loadStoredObject, storedObjectExists, buildScopedStorageKey } from "./storage";
+import { persistBuffer, loadStoredObject, storedObjectExists, resolveScopedStorageKey } from "./storage";
 
 /**
  * Independent validator identity for ape.weekly-cycle.v3 (P1-R3-CYCLE-H,
@@ -141,7 +141,7 @@ async function persistContentAddressed(params: {
   originalName: string;
   payloadJson: string;
 }): Promise<{ ref: string; alreadyPersisted: boolean }> {
-  const storageKey = buildScopedStorageKey({
+  const storageKey = resolveScopedStorageKey({
     tenantId: params.tenantId,
     workspaceId: params.workspaceId,
     originalName: params.originalName,

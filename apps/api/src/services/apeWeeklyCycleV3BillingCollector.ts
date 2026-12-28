@@ -3,7 +3,7 @@ import { canonicalDigest } from "@eiah/core/utils/canonicalDigest";
 import { getGovernedOperation } from "@eiah/core/catalog/governedOperationCatalog";
 import type { RawMeasurementFact, RawReceiptV3 } from "@eiah/core/catalog/apeWeeklyCycleV3Validator";
 import { getBillingReconciliationSummary } from "./billingReconciliation";
-import { persistBuffer, loadStoredObject, storedObjectExists, buildScopedStorageKey } from "./storage";
+import { persistBuffer, loadStoredObject, storedObjectExists, resolveScopedStorageKey } from "./storage";
 
 export const BILLING_RAW_RECEIPT_SCHEMA_VERSION = "ape.raw-receipt.billing.v1" as const;
 
@@ -167,7 +167,7 @@ async function collectBillingRawReceiptV3Core(
   const payloadJson = JSON.stringify(envelope);
   const objectId = `ape-weekly-cycle/${input.operationId}/${digest}`;
 
-  const storageKey = buildScopedStorageKey({
+  const storageKey = resolveScopedStorageKey({
     tenantId: input.tenantId,
     workspaceId: input.workspaceId,
     originalName: "raw-receipt.json",
