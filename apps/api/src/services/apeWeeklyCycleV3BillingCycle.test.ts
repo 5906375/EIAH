@@ -19,6 +19,7 @@ import { BILLING_RUN_COST_DEBIT_OPERATION_ID } from "@eiah/core/catalog/governed
 import { buildCycleEvidenceV3, buildCycleRatificationV3 } from "@eiah/core/catalog/apeWeeklyCycleV3";
 import { validateCycleEvidenceV3, type RawReceiptV3 } from "@eiah/core/catalog/apeWeeklyCycleV3Validator";
 import { loadFileAbsolutePath, storedObjectExists } from "./storage.js";
+import { mockPrefixStorage } from "../tests/support/mockPrefixStorage.js";
 
 const { runBillingCyclePipelineWithClock, computeLastClosedWeek } = __testing__;
 
@@ -453,4 +454,53 @@ test("no first-honest-cycle claim: this pipeline test file never asserts FIRST_H
   const fs = await import("node:fs");
   const source = fs.readFileSync(new URL("./apeWeeklyCycleV3BillingCycle.test.ts", import.meta.url), "utf8");
   assert.ok(!/ratifiedBy:\s*["']Carlos/.test(source), "this test file must never simulate ratification under the real human authority's name");
+});
+
+test("cycle: prefixed artifacts reload without automatic ratification", async (t) => {
+  const { data, writes } = mockPrefixStorage(t);
+  const r = await runBillingCyclePipelineWithClock(
+    currentPrisma, { tenantId: TENANT, workspaceId: WORKSPACE, commitSha: "0".repeat(40) },
+    { now: FIXED_NOW }
+  );
+  assert.equal(r.status, "awaiting_human_ratification");
+  const root = "staging/uploads/" + TENANT + "/" + WORKSPACE + "/ape-weekly-cycle/";
+  assert.equal(r.rawReceiptRef, root + BILLING_RUN_COST_DEBIT_OPERATION_ID + "/" + r.rawReceiptDigest + ".json");
+  assert.equal(r.evidenceRef, root + "evidence/" + r.evidenceDigest + ".json");
+  assert.equal(r.validationResultRef, root + "validation/" + r.validationResultDigest + ".json");
+  assert.deepEqual(writes, [r.rawReceiptRef, r.evidenceRef, r.validationResultRef]);
+  const evidence = await reloadAndVerifyCycleEvidenceV3(r.evidenceRef);
+  const validation = await reloadAndVerifyValidationResultV1(r.validationResultRef, r.validationResultDigest);
+  assert.equal(validation.validationStatus, "passed");
+  assert.equal(validation.evidenceRef, r.evidenceRef);
+  assert.equal(validation.evidenceDigest, evidence.evidenceDigest);
+  data.set(r.validationResultRef, Buffer.from("{}"));
+  await assert.rejects(
+    reloadAndVerifyValidationResultV1(r.validationResultRef, r.validationResultDigest),
+    /validation result digest mismatch/
+  );
+  assert.equal(writes.length, 3);
+});
+
+test("cycle: explicit synthetic ratification is idempotent under the prefix", async (t) => {
+  const { writes } = mockPrefixStorage(t);
+  const scope = { tenantId: TENANT, workspaceId: WORKSPACE };
+  const r = await runBillingCyclePipelineWithClock(
+    currentPrisma, { ...scope, commitSha: "0".repeat(40) }, { now: FIXED_NOW }
+  );
+  assert.equal(r.status, "awaiting_human_ratification");
+  const evidence = await reloadAndVerifyCycleEvidenceV3(r.evidenceRef);
+  const ratification = buildCycleRatificationV3({
+    evidence, ratificationStatus: "approved", ratifiedBy: "Test Human Ratifier",
+  });
+  const save = () => persistCycleRatificationV3({ ...scope, ratification });
+  const first = await save();
+  const second = await save();
+  const root = "staging/uploads/" + TENANT + "/" + WORKSPACE + "/ape-weekly-cycle/ratification/";
+  assert.equal(first.ref, root + first.digest + ".json");
+  assert.equal(first.alreadyPersisted, false);
+  assert.equal(second.alreadyPersisted, true);
+  assert.equal(second.ref, first.ref);
+  assert.deepEqual(writes.slice(3), [first.ref]);
+  const read = await reloadAndVerifyCycleRatificationV3(first.ref, first.digest);
+  assert.equal(read.ratificationStatus, "approved");
 });

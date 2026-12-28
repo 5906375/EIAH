@@ -23,6 +23,21 @@ export type PersistedFile = StorageObjectRef;
 export type { StorageScope };
 export { assertSafeStorageKey, buildScopedStorageKey, createLocalStorageProvider, createObjectStorageProvider };
 
+export function resolveScopedStorageKey(input: {
+  tenantId: string;
+  workspaceId: string;
+  originalName: string;
+  objectId: string;
+}): string {
+  const { tenantId, workspaceId, originalName, objectId } = input;
+  if (!objectId?.trim()) throw new Error("objectId obrigatório");
+  return resolveProvider().resolveKey({ scope: { tenantId, workspaceId }, originalName, objectId });
+}
+
+export function matchesStorageScope(key: string, scope: StorageScope): boolean {
+  return resolveProvider().matchesScope(key, scope);
+}
+
 export async function persistBuffer(
   buffer: Buffer,
   originalName: string,

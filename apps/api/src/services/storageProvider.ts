@@ -36,6 +36,8 @@ export type PutObjectInput = {
 
 export interface StorageProvider {
   kind: "local" | "object";
+  resolveKey(input: Pick<PutObjectInput, "scope" | "originalName" | "objectId">): string;
+  matchesScope(key: string, scope: StorageScope): boolean;
   putObject(input: PutObjectInput): Promise<StorageObjectRef>;
   getObject(storageKey: string): Promise<Buffer | null>;
   exists(storageKey: string): Promise<boolean>;
@@ -145,20 +147,39 @@ export function assertSafeStorageKey(storageKey: string) {
   return normalizeStorageKeyInput(storageKey);
 }
 
+function createStorageKeys(prefix?: string) {
+  const normalized = normalizePrefix(prefix);
+  const root = normalized ? normalized + "/" : "";
+
+  function resolveKey(input: Pick<PutObjectInput, "scope" | "originalName" | "objectId">) {
+    const base = input.scope
+      ? buildScopedStorageKey({ ...input.scope, originalName: input.originalName, objectId: input.objectId })
+      : randomUUID() + normalizeExtension(input.originalName);
+    return root + assertSafeStorageKey(base);
+  }
+
+  function matchesScope(key: string, scope: StorageScope) {
+    try {
+      const tenant = sanitizeScopeSegment("tenantId", scope.tenantId);
+      const workspace = sanitizeScopeSegment("workspaceId", scope.workspaceId);
+      return assertSafeStorageKey(key).startsWith(root + tenant + "/" + workspace + "/");
+    } catch {
+      return false;
+    }
+  }
+
+  return { resolveKey, matchesScope };
+}
+
 export function createLocalStorageProvider(options: LocalStorageProviderOptions): StorageProvider {
   const rootDir = path.resolve(options.rootDir);
+  const keys = createStorageKeys();
 
   return {
     kind: "local",
+    ...keys,
     async putObject(input) {
-      const storageKey = input.scope
-        ? buildScopedStorageKey({
-            tenantId: input.scope.tenantId,
-            workspaceId: input.scope.workspaceId,
-            originalName: input.originalName,
-            objectId: input.objectId,
-          })
-        : `${randomUUID()}${normalizeExtension(input.originalName)}`;
+      const storageKey = keys.resolveKey(input);
       const { absolutePath } = resolveLocalPath(rootDir, storageKey);
       await mkdir(path.dirname(absolutePath), { recursive: true });
       await writeFile(absolutePath, input.buffer);
@@ -202,7 +223,7 @@ export function createObjectStorageProvider(options: ObjectStorageProviderOption
   if (!bucket) {
     throw new Error("OBJECT_STORAGE_BUCKET obrigatório");
   }
-  const prefix = normalizePrefix(options.prefix);
+  const keys = createStorageKeys(options.prefix);
   const client = options.client ?? null;
 
   function requireClient() {
@@ -212,26 +233,15 @@ export function createObjectStorageProvider(options: ObjectStorageProviderOption
     return client;
   }
 
-  function buildObjectKey(input: PutObjectInput) {
-    const baseKey = input.scope
-      ? buildScopedStorageKey({
-          tenantId: input.scope.tenantId,
-          workspaceId: input.scope.workspaceId,
-          originalName: input.originalName,
-          objectId: input.objectId,
-        })
-      : `${randomUUID()}${normalizeExtension(input.originalName)}`;
-    return prefix ? `${prefix}/${baseKey}` : baseKey;
-  }
-
   function normalizeObjectKey(storageKey: string) {
     return normalizeStorageKeyInput(storageKey);
   }
 
   return {
     kind: "object",
+    ...keys,
     async putObject(input) {
-      const key = buildObjectKey(input);
+      const key = keys.resolveKey(input);
       await requireClient().putObject({
         bucket,
         key,
