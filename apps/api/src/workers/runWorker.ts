@@ -1142,6 +1142,7 @@ function checkWorkerEligibility(
   const request = workerRecord(run.request);
   const stored = workerRecord(request.metadata ?? {});
   const queued = workerRecord(payload.metadata ?? {});
+  if (request.replayId !== (payload as { replayRevision?: string }).replayRevision) throw new Error("RUN_REPLAY_REVISION_MISMATCH");
   const persisted = resolvePersistedRunActionAuthority({
     request: run.request,
     requireCanonicalImobAction: true,

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm exec cross-env TMPDIR=/tmp tsx src/index.ts",
-    "build": "tsup src/index.ts --format esm --dts --out-dir dist",
+    "build": "pnpm --dir ../../api exec tsup --config tsup.config.ts --no-clean && tsup src/index.ts --format esm --dts --out-dir dist && node --check ../../api/dist/runProcessor.js",
     "prebuild": "bash ../../../scripts/prebuild-check.sh"
   },
   "dependencies": {

@@ -281,3 +281,19 @@ export function assertRunAssignmentBinding(
     throw new Error("RUN_ASSIGNMENT_BINDING_MISMATCH");
   }
 }
+
+/** Only the persisted Run can supply delivery identity. */
+export function runDeliveryBinding(run: { agent: string; assignmentId?: string | null; agentVersion?: string | null }) {
+  if (run.agent.trim().toLowerCase() !== "imob") return {};
+  const binding = { agent: run.agent, assignmentId: run.assignmentId, agentVersion: run.agentVersion };
+  assertRunAssignmentBinding(run, binding, false);
+  return { assignmentId: run.assignmentId!, agentVersion: run.agentVersion! };
+}
+
+export function ingressApproval(metadata: unknown, registry: Record<string, { criticality?: string }>) {
+  const action = readRunAction(metadata);
+  const keys = action ? Object.keys(registry).filter(k => k.trim().toLowerCase() === action.toLowerCase()) : [];
+  const actionCriticality = keys.length === 1 ? registry[keys[0]!]!.criticality : undefined;
+  if (action && !["low","medium","high","critical"].includes(actionCriticality ?? "")) return null;
+  return resolveRunApprovalRequirement({ metadata, actionCriticality });
+}

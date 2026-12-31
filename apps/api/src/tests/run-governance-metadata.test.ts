@@ -680,6 +680,13 @@ test("generic and IMOB conversation_audit runs without action are not applicable
     let runningCalls = 0;
     let finalizedCalls = 0;
     const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
+      reserveExecution: async (row, inspect) => {
+        inspect(row, new Date());
+        return {
+          checkpoint: async () => {}, close: async () => {},
+          start: async () => { runningCalls++; return { ...row, status: "running" }; },
+        };
+      },
       getRun: async () => ({
         id: `run-not-applicable-${index}`,
       tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
@@ -704,10 +711,7 @@ test("generic and IMOB conversation_audit runs without action are not applicable
         eventCalls += 1;
         return {} as any;
       },
-      updateRunStatus: async (params) => {
-        runningCalls += 1;
-        return params as any;
-      },
+      updateRunStatus: async () => { throw new Error("lease required"); },
     };
 
     await processRunPayload({
@@ -774,13 +778,7 @@ test("IMOB operational Run without a persisted action fails before policy, event
 
 test("IMOB operational Run with an invalid persisted action fails before every worker side effect", async () => {
   process.env.DATABASE_URL ??= "postgresql://user:pass@127.0.0.1:1/test";
-  const [
-    { processRunPayload },
-    { RunActionValidationError },
-  ] = await Promise.all([
-    import("../workers/runWorker"),
-    import("../services/imob/control/imobRunActionCatalog"),
-  ]);
+  const { processRunPayload } = await import("../workers/runWorker");
   const calls = {
     cancelled: 0,
     finalized: 0,
@@ -842,11 +840,9 @@ test("IMOB operational Run with an invalid persisted action fails before every w
       workspaceId: "workspace-a",
       agent: "EIAH",
       prompt: "persisted IMOB action is invalid",
-      metadata: { domain: "core", kind: "conversation_audit" },
+      metadata: { domain: "imob", kind: "operation", action: "owner.create" },
     }, deps),
-    (error: unknown) =>
-      error instanceof RunActionValidationError
-      && error.reasonCode === "INVALID_ACTION_TYPE",
+    /RUN_ACTION_REGISTRY_UNRESOLVED/,
   );
   assert.deepEqual(calls, {
     cancelled: 0,
@@ -952,7 +948,7 @@ test("replay allows conversation_audit without action and derives transport from
     emitEnqueued: async () => { order.push("enqueued"); },
   });
 
-  assert.deepEqual(order, ["requested", "publish", "pending", "enqueued"]);
+  assert.deepEqual(order, ["requested", "pending", "publish", "enqueued"]);
   assert.equal(published[0]?.prompt, "audit persisted conversation");
   assert.equal(published[0]?.metadata.domain, "imob");
   assert.equal(published[0]?.metadata.kind, "conversation_audit");

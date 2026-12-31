@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { Router } from "express";
 import { z } from "zod";
-import { publishRun } from "@eiah/core";
+import { getRegisteredActionDefinitions } from "@eiah/core";
+import { buildRunExecutionBinding, ingressApproval } from "../services/runExecutionAuthority";
 import { recordGuardrailAudit } from "@eiah/core/services/guardrailLedgerStore";
 import { enforceTenant, type TenantAwareRequest } from "../middlewares/enforceTenant";
 import { estimateCostCents } from "../services/billing";
@@ -11,7 +12,7 @@ import {
   getShadowExecutionSnapshot,
   getShadowExecutionRuntime,
   listShadowExecutionSnapshots,
-  promoteShadowExecution,
+  stageShadowPromotion,
 } from "../services/shadowExecutionStore";
 import { evaluateTrustScore, trustScoreAllowsExecution } from "../services/trustScore";
 import { evaluateTenantBillingExecutionGuard } from "../services/tenantBilling";
@@ -330,7 +331,7 @@ shadowExecutionsRouter.post("/shadow-executions/:id/promote-to-production", asyn
     });
   }
 
-  if (runtime.snapshot.approvalStatus === "pending") {
+  if (runtime.snapshot.approvalStatus === "pending" || runtime.snapshot.approvalStatus === "rejected") {
     await recordShadowPromotionAudit({
       prisma,
       tenantId: authContext.tenantId,
@@ -441,6 +442,16 @@ shadowExecutionsRouter.post("/shadow-executions/:id/promote-to-production", asyn
     }),
   };
 
+  // A simulation approval is not a signature for a new production Run.
+  Object.assign(requestPayload.metadata, { requiresConfirmation: true });
+  const requirement = ingressApproval(requestPayload.metadata, getRegisteredActionDefinitions());
+  if (!requirement?.required) return res.status(409).json({ ok: false, error: { code: "RUN_ACTION_REGISTRY_UNRESOLVED" } });
+  Object.assign(requestPayload.metadata, { executionAuthority: {
+    ...requirement, bindingFingerprint: buildRunExecutionBinding({
+      tenantId: authContext.tenantId, workspaceId: authContext.workspaceId,
+      agent: runtime.snapshot.agentId, prompt: requestPayload.prompt, metadata: requestPayload.metadata,
+    }),
+  } });
   let run;
   try {
     run = await createRunRecord({
@@ -449,13 +460,11 @@ shadowExecutionsRouter.post("/shadow-executions/:id/promote-to-production", asyn
       workspaceId: authContext.workspaceId,
       userId: authContext.userId,
       agent: runtime.snapshot.agentId,
-      status: "pending",
+      status: "awaiting_approval",
       request: requestPayload,
       traceId: null,
       finishedAt: null,
-      approvalStatus: "approved",
-      approvedBy: authContext.userId ?? null,
-      approvedAt: new Date(),
+      approvalStatus: "pending",
       requireCanonicalImobAction:
         String((requestPayload.metadata as Record<string, unknown>)?.domain ?? "").trim().toLowerCase() === "imob",
     });
@@ -485,74 +494,19 @@ shadowExecutionsRouter.post("/shadow-executions/:id/promote-to-production", asyn
     throw error;
   }
 
+  const staged = await stageShadowPromotion({
+    tenantId: authContext.tenantId, workspaceId: authContext.workspaceId,
+    shadowExecutionId: runtime.snapshot.shadowExecutionId, runId: run.id,
+  });
   await emitRunEvent({
-    prisma,
-    runId: run.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: "run.shadow.promoted",
-    payload: {
-      shadowExecutionId: runtime.snapshot.shadowExecutionId,
-      sourceStage: runtime.snapshot.currentStage,
-      target: parsed.data.target ?? "workspace_production",
-    },
+    prisma, runId: run.id, tenantId: authContext.tenantId, workspaceId: authContext.workspaceId,
+    userId: authContext.userId, type: "run.shadow.approval_requested",
+    payload: { shadowExecutionId: runtime.snapshot.shadowExecutionId },
   });
-
-  await emitRunEvent({
-    prisma,
-    runId: run.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: "run.enqueued",
-    payload: {
-      agent: runtime.snapshot.agentId,
-      metadata: requestPayload.metadata,
-      promotedFromShadowExecutionId: runtime.snapshot.shadowExecutionId,
-    },
-  });
-
-  await publishRun({
-    runId: run.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    agent: runtime.snapshot.agentId,
-    prompt: runtime.executionPayload.prompt,
-    metadata: requestPayload.metadata,
-  });
-
-  const auditRefId = await recordShadowPromotionAudit({
-    prisma,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    runId: run.id,
-    shadowExecutionId: runtime.snapshot.shadowExecutionId,
-    agentId: runtime.snapshot.agentId,
-    sourceStage: runtime.snapshot.currentStage,
-    target: parsed.data.target ?? "workspace_production",
-    approvalStatus: runtime.snapshot.approvalStatus,
-    action: "promotion_completed",
-    summary: `Shadow execution promoted to production as run ${run.id}.`,
-    metadata: {
-      promotedByUserId: authContext.userId ?? null,
-    },
-  });
-
-  const promoted = await promoteShadowExecution({
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    shadowExecutionId: runtime.snapshot.shadowExecutionId,
-    promotedByUserId: authContext.userId ?? null,
-    productionRunId: run.id,
-    auditRefId,
-  });
-
   return res.status(202).json({
-    ok: true,
+    ok: true, queued: false,
     data: {
-      shadowExecution: promoted,
+      shadowExecution: staged,
       productionRun: run,
     },
   });

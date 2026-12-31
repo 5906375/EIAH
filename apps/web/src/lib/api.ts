@@ -4406,11 +4406,26 @@ export async function apiGetImobChatConversationExport(conversationId: string) {
   }>(`/imob/chat/conversations/${conversationId}/export`, { method: "GET" });
 }
 
-export async function apiApproveRun(id: string, body?: { parentRunId?: string | null }) {
-  return http<{ ok: boolean; event: RunEvent }>(`/runs/${id}/approve`, {
-    method: "POST",
-    body: JSON.stringify(body ?? {}),
-  });
+// The trusted signing surface supplies a fresh proof for this exact body and revision.
+type RunProofRequest = Readonly<{ operation: "approve" | "adopt" | "reject" | "replay"; runId: string; body: string;
+  tenantId: typeof cachedSession.tenantId; workspaceId: typeof cachedSession.workspaceId }>;
+let runProofProvider: ((request: RunProofRequest) => Promise<string>) | undefined;
+export function setRunDecisionProofProvider(provider: typeof runProofProvider) {
+  runProofProvider = provider;
+}
+async function runDecisionPost(operation: RunProofRequest["operation"], runId: string, data: unknown, proof?: string): Promise<RequestInit> {
+  const body = JSON.stringify(data ?? {});
+  const { tenantId, workspaceId, token } = cachedSession;
+  const signature = proof ?? await runProofProvider?.({ operation, runId, body, tenantId, workspaceId });
+  if (cachedSession.token !== token || cachedSession.tenantId !== tenantId || cachedSession.workspaceId !== workspaceId)
+    throw new Error("RUN_DECISION_CONTEXT_CHANGED");
+  if (signature !== undefined && !/^v1\.[a-f0-9]{32}\.\d{13}\.\d{13}\.[A-Za-z0-9_-]{86}$/.test(signature))
+    throw new Error("RUN_DECISION_PROOF_INVALID");
+  return { method: "POST", body, ...(signature ? { headers: { "X-EIAH-Run-Decision": signature }, redirect: "error" } : {}) };
+}
+
+export async function apiApproveRun(id: string, body?: { parentRunId?: string | null }, proof?: string) {
+  return http<{ ok: boolean; event: RunEvent }>(`/runs/${id}/approve`, await runDecisionPost("approve", id, body, proof));
 }
 
 export async function apiCancelRun(id: string) {
@@ -4422,32 +4437,28 @@ export async function apiCancelRun(id: string) {
 
 export async function apiAdoptRecommendation(
   runId: string,
-  body: { key?: string; tatica?: string; adopted?: boolean }
+  body: { key?: string; tatica?: string; adopted?: boolean },
+  proof?: string
 ) {
   return http<{
     ok: boolean;
     updatedResponse: boolean;
     recommendation: { key: string; adopted: boolean; status: string };
     event: RunEvent;
-  }>(`/runs/${runId}/recommendations/adopt`, {
-    method: "POST",
-    body: JSON.stringify(body ?? {}),
-  });
+  }>(`/runs/${runId}/recommendations/adopt`, await runDecisionPost("adopt", runId, body, proof));
 }
 
 export async function apiRejectRecommendation(
   runId: string,
-  body: { key?: string; tatica?: string; reason?: string }
+  body: { key?: string; tatica?: string; reason?: string },
+  proof?: string
 ) {
   return http<{
     ok: boolean;
     updatedResponse: boolean;
     recommendation: { key: string; adopted: boolean; status: string };
     event: RunEvent;
-  }>(`/runs/${runId}/recommendations/reject`, {
-    method: "POST",
-    body: JSON.stringify(body ?? {}),
-  });
+  }>(`/runs/${runId}/recommendations/reject`, await runDecisionPost("reject", runId, body, proof));
 }
 
 export async function apiSubmitRunFeedback(
@@ -5893,12 +5904,8 @@ export async function apiApplyImobAttachmentCrmSuggestion(input: {
   });
 }
 
-export async function apiReplayRun(id: string) {
-  const res = await fetch(`/api/runs/${id}/replay`, { method: "POST" });
-  if (!res.ok) {
-    throw new Error(`Replay failed: ${res.status}`);
-  }
-  return res.json();
+export async function apiReplayRun(id: string, proof?: string) {
+  return http<{ ok: boolean; data: Run; replayed: boolean }>(`/runs/${id}/replay`, await runDecisionPost("replay", id, {}, proof));
 }
 
 // ─── IMOB Contract Intake API ──────────────────────────────────────────────────

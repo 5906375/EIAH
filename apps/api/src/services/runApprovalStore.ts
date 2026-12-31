@@ -2,7 +2,7 @@ import { ADMIN_SCOPES, checkScopePermission, publishRun } from "@eiah/core";
 import type { PrismaClient } from "@repo/db";
 import type { ApprovalWorkflowStore } from "./runApprovalWorkflow";
 import { evaluateIntent } from "./intentValidator";
-import { evaluateRunApproval, readExecutionAuthority } from "./runExecutionAuthority";
+import { runDeliveryBinding, evaluateRunApproval, readExecutionAuthority } from "./runExecutionAuthority";
 import { readActiveWorkspaceMembershipPermissions } from "./workspaceResponsibility";
 import { notifyPersistedRunEvent, recordRunEvent } from "./runEvents";
 import { updateShadowExecutionApprovalByRunId } from "./shadowExecutionStore";
@@ -161,7 +161,7 @@ export function createRunApprovalStore(db: PrismaClient, input: {
       });
       if (!decision.allowed || decision.transition !== "republish_approved") throw new Error("RUN_APPROVAL_STALE");
       await publishRun({
-        ...payload, metadata: { ...metadata, intentSignature: intent.signature }, userId: requester ?? undefined,
+        ...payload, ...runDeliveryBinding(current), metadata: { ...metadata, intentSignature: intent.signature }, userId: requester ?? undefined,
       }, { jobId });
       // A queue acknowledgement and this receipt are separate operations.
       await db.guardrailAuditLedger.create({

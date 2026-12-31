@@ -414,7 +414,28 @@ export async function updateShadowExecutionApprovalByRunId(params: {
       shadowExecutionId: updated.shadowExecutionId,
     });
   }
+  if (current.promotion.productionRunId === params.runId && current.currentStage === "approval") {
+    return promoteShadowExecution({
+      tenantId: params.tenantId, workspaceId: params.workspaceId, shadowExecutionId,
+      productionRunId: params.runId, promotedByUserId: params.approvedByUserId,
+    });
+  }
   return updated;
+}
+
+export async function stageShadowPromotion(params: {
+  tenantId: string; workspaceId: string; runId: string; shadowExecutionId: string;
+}) {
+  const current = await loadShadowExecutionSnapshot(params);
+  if (!current || current.approvalStatus === "pending" || current.approvalStatus === "rejected")
+    throw new Error("SHADOW_NOT_PROMOTABLE");
+  const staged = buildShadowExecutionContract({
+    ...current, currentStage: "approval", approvalStatus: "pending",
+    promotion: { ...current.promotion, productionRunId: params.runId, promotedByUserId: null, promotedAt: null },
+  });
+  await persistShadowExecutionSnapshot(staged);
+  await persistRunShadowLink(params);
+  return staged;
 }
 
 export async function promoteShadowExecution(params: {

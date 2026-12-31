@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createGovernedRouter } from "../middlewares/asyncHandler";
 import { enforceTenant, TenantAwareRequest } from "../middlewares/enforceTenant";
 import { getAgentProfile, resolveAgentId } from "../services/agents";
-import { ADMIN_SCOPES, publishRun } from "@eiah/core";
+import { ADMIN_SCOPES, getRegisteredActionDefinitions, publishRun } from "@eiah/core";
 import { evaluateTrustScore, trustScoreAllowsExecution } from "../services/trustScore";
 import { evaluateIntent } from "../services/intentValidator";
 import { createGuardrailLedgerStore } from "../services/guardrailLedgerStore";
@@ -18,11 +18,11 @@ import {
 import { createRunRecord, getRun, listRunsWithArchiveMetadata } from "../services/runs";
 import { getRunArchiveMetadataMap } from "../services/runArchiveService";
 import { getAgentRecommendationState, saveAgentRecommendationState } from "../services/recommendations";
-import { listRunEvents } from "../services/runEvents";
+import { notifyPersistedRunEvent, listRunEvents } from "../services/runEvents";
 import { emitRunEvent } from "../services/runEventEmitter";
 import { subscribeToRunEventStream } from "../services/runEventStream";
 import { buildRunEvidenceBundle } from "../services/evidenceBundle";
-import { buildRunExecutionBinding, resolveRunApprovalRequirement } from "../services/runExecutionAuthority";
+import { buildRunExecutionBinding, ingressApproval, runDeliveryBinding } from "../services/runExecutionAuthority";
 import { requireRunDecision, hasCurrentRunDecision, takeRunDecision } from "../middlewares/requireRunDecision";
 import { approveRun, WORKFLOW_HTTP_STATUS } from "../services/runApprovalWorkflow";
 import { createRunApprovalStore, RunApprovalRefusal } from "../services/runApprovalStore";
@@ -95,11 +95,11 @@ export async function executePersistedRunReplay(params: {
   });
 
   await params.emitRequested();
+  await params.markPending();
   await params.publish({
     prompt: typeof requestRoot.prompt === "string" ? requestRoot.prompt : "",
     metadata: sanitizedReplayMetadata,
   });
-  await params.markPending();
   await params.emitEnqueued();
 
   return sanitizedReplayMetadata;
@@ -509,7 +509,10 @@ runsRouter.post("/runs", requireScope(ADMIN_SCOPES.runsExecute), async (req, res
   const { agent: rawAgent, prompt, metadata } = parse.data;
   // Server-owned. Never persist a client assertion as the approval record.
   let resolvedMetadata = metadata ? { ...metadata } : undefined;
-  if (resolvedMetadata) delete resolvedMetadata.executionAuthority;
+  if (resolvedMetadata) {
+    delete resolvedMetadata.executionAuthority;
+    delete resolvedMetadata.replayId;
+  }
   const agent = resolveAgentId(rawAgent);
   const delegationPolicy = (req as TenantAwareRequest).delegationPolicy;
 
@@ -740,8 +743,8 @@ runsRouter.post("/runs", requireScope(ADMIN_SCOPES.runsExecute), async (req, res
     costGuardEvaluated: true,
   });
 
-  // Preserve existing metadata-based gates. Registry/worker revalidation remains separate.
-  const requirement = resolveRunApprovalRequirement({ metadata: resolvedMetadata });
+  const requirement = ingressApproval(resolvedMetadata, getRegisteredActionDefinitions());
+  if (!requirement) return res.status(400).json({ ok: false, error: { code: "RUN_ACTION_REGISTRY_UNRESOLVED" } });
   const needsApproval = requirement.required || inferApprovalStatusFromMetadata(resolvedMetadata) === "pending";
   if (needsApproval) {
     if (!requirement.required) {
@@ -934,6 +937,7 @@ runsRouter.post("/runs", requireScope(ADMIN_SCOPES.runsExecute), async (req, res
     });
 
     await publishRun({
+      ...runDeliveryBinding(run),
       runId: run.id,
       tenantId: authContext.tenantId,
       workspaceId: authContext.workspaceId,
@@ -1436,16 +1440,43 @@ runsRouter.post("/runs/:id/feedback", requireScope(ADMIN_SCOPES.runsWrite), asyn
     idempotencyKey: feedbackIdempotencyKey,
   });
 
-  const event = await emitRunEvent({
-    prisma,
-    runId: existing.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: actionType,
-    payload: { rating, tags },
-    criticalHash: feedbackLedgerHash ?? undefined,
-  });
+  const { tenantId, workspaceId, userId } = authContext;
+  let response: unknown = existing.response;
+  if (typeof response === "string") {
+    try { response = JSON.parse(response); } catch { response = null; }
+  }
+  const items = isPlainObject(response) && Array.isArray(response.recomendacoes) ? response.recomendacoes : [];
+  const event = await prisma.$transaction(async tx => {
+    const row = await tx.runEvent.create({ data: {
+      tenantId, workspaceId, userId, runId: existing.id, type: actionType,
+      payload: { rating, tags }, criticalHash: feedbackLedgerHash ?? null,
+    } });
+    if (items.length && (rating >= 4 || rating <= 2)) {
+      const scope = { tenantId, workspaceId, agent: existing.agent };
+      const where = { tenantId_workspaceId_agent: scope };
+      const record = await tx.agentRecommendationState.findUnique({ where });
+      const state = record ? record.state as import("../services/recommendations").StoredRecommendationState
+        : { recommendations: {}, version: 1 } as import("../services/recommendations").StoredRecommendationState;
+      for (const item of items) {
+        if (!isPlainObject(item)) continue;
+        const key = normalizeRecommendationKey(String(item.key ?? item.tatica ?? "recomendacao"));
+        if (Object.prototype.hasOwnProperty.call(Object.prototype, key)) continue;
+        const current = state.recommendations[key] ??= {
+          adopted: false, accepts: 0, rejects: 0, lastAcceptedAt: null, lastRejectedAt: null,
+          lastSuggestedAt: null, score: typeof item.score === "number" ? item.score : 0.5, status: "PENDENTE",
+        };
+        if (rating >= 4) {
+          current.accepts++; current.lastAcceptedAt = row.createdAt.toISOString();
+        } else {
+          current.rejects++; current.lastRejectedAt = row.createdAt.toISOString();
+        }
+      }
+      const data = { state: state as import("@repo/db").Prisma.InputJsonValue, lastRunId: existing.id };
+      await tx.agentRecommendationState.upsert({ where, create: { ...scope, ...data }, update: data });
+    }
+    return row;
+  }, { isolationLevel: "Serializable" });
+  await notifyPersistedRunEvent(event);
 
   return res.status(200).json({ ok: true, event: serializeRunEvent(event) });
 });
@@ -1601,6 +1632,16 @@ runsRouter.post("/runs/:id/replay", requireScope(ADMIN_SCOPES.runsApprove), requ
     return res.status(409).json({ ok: false, error: { code: "RUN_DECISION_STALE" } });
   }
 
+  if (!["success","error"].includes(existing.status) || existing.approvalStatus !== "not_required" ||
+      !isPlainObject(existing.request) || await prisma.runStateTransition.findFirst({ where: { runId: existing.id }, select: { runId: true } })) {
+    return res.status(409).json({ ok: false, error: { code: "RUN_REPLAY_INELIGIBLE" } });
+  }
+  const replayId = crypto.randomUUID();
+  const previousRequest = existing.request;
+  const where = { id: existing.id, tenantId: existing.tenantId, workspaceId: existing.workspaceId };
+  const revision = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
+  let claimed = false;
+  let acknowledged = false;
   try {
     await executePersistedRunReplay({
       run: existing,
@@ -1614,23 +1655,23 @@ runsRouter.post("/runs/:id/replay", requireScope(ADMIN_SCOPES.runsApprove), requ
         type: "run.replay.requested",
         payload: { agent: existing.agent },
       }),
-      publish: ({ prompt, metadata }) => publishRun({
-        runId: existing.id,
-        tenantId: authContext.tenantId,
-        workspaceId: authContext.workspaceId,
-        userId: authContext.userId,
-        agent: existing.agent,
-        prompt,
-        metadata,
-      }),
-      markPending: () => prisma.run.update({
-        where: {
-          id: existing.id,
-          tenantId: authContext.tenantId,
-          workspaceId: authContext.workspaceId,
-        },
-        data: { status: "pending", updatedAt: new Date() },
-      }),
+      markPending: async () => {
+        const result = await prisma.run.updateMany({
+          where: { ...where, status: existing.status, updatedAt: existing.updatedAt, approvalStatus: "not_required" },
+          data: { status: "pending", finishedAt: null, errorCode: null, updatedAt: revision,
+            request: { ...previousRequest, replayId } as never },
+        });
+        if (result.count !== 1) throw new Error("RUN_REPLAY_STALE");
+        claimed = true;
+      },
+      publish: async ({ prompt, metadata }) => {
+        await publishRun({
+          ...runDeliveryBinding(existing), runId: existing.id, tenantId: existing.tenantId,
+          workspaceId: existing.workspaceId, userId: existing.userId ?? undefined,
+          agent: existing.agent, prompt, metadata, ...{ replayRevision: replayId },
+        }, { jobId: "replay-" + replayId, attempts: 1 });
+        acknowledged = true;
+      },
       emitEnqueued: () => emitRunEvent({
         prisma,
         runId: existing.id,
@@ -1642,6 +1683,21 @@ runsRouter.post("/runs/:id/replay", requireScope(ADMIN_SCOPES.runsApprove), requ
       }),
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "RUN_REPLAY_STALE") {
+      return res.status(409).json({ ok: false, error: { code: "RUN_REPLAY_STALE" } });
+    }
+    if (claimed && !acknowledged) {
+      // A lost queue acknowledgement is ambiguous. Never rewind a worker that acquired the lease.
+      await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM runs WHERE id = ${existing.id} FOR UPDATE`;
+        if (await tx.runExecutionLock.findFirst({ where: { runId: existing.id } })) return;
+        await tx.run.updateMany({
+          where: { ...where, status: "pending", updatedAt: revision },
+          data: { status: existing.status, finishedAt: existing.finishedAt, errorCode: existing.errorCode,
+            request: previousRequest as never, updatedAt: new Date(revision.getTime() + 1) },
+        });
+      });
+    }
     if (error instanceof RunActionValidationError) {
       return res.status(400).json({
         ok: false,
@@ -1656,5 +1712,5 @@ runsRouter.post("/runs/:id/replay", requireScope(ADMIN_SCOPES.runsApprove), requ
     throw error;
   }
 
-  return res.json({ ok: true, data: serializeRun({ ...existing, status: "pending" }), replayed: true });
+  return res.json({ ok: true, data: serializeRun({ ...existing, status: "pending", updatedAt: revision, finishedAt: null, errorCode: null }), replayed: true });
 });
