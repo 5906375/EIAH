@@ -116,3 +116,26 @@ test("Dedicated issuer checks origin, window, correlation, expiry and cleanup", 
   assert.equal(listeners.size, 0);
   assert.throws(() => validateProof(proof, Date.now() + 121000));
 });
+
+test("Cancelled or out-of-scope context never receives the decision", async () => {
+  const req = { operation: "approve", runId: "run", body: "{}", tenantId: "tenant", workspaceId: "workspace" } as const;
+  for (const mode of ["cancel", "scope", "timeout"]) {
+    const listeners = new Map<string, Function>();
+    let sent = 0;
+    const popup = { closed: false, close() { this.closed = true; }, postMessage() { sent++; } };
+    const browser = { crypto, location: { origin: "https://web.example.test" }, isSecureContext: true,
+      open: () => popup, setTimeout: (cb: Function) => listeners.set("timeout", cb),
+      clearTimeout: () => listeners.delete("timeout"), setInterval, clearInterval,
+      addEventListener: (name: string, cb: Function) => listeners.set(name, cb),
+      removeEventListener: (name: string) => listeners.delete(name) } as unknown as Window;
+    const origin = "https://issuer.example.test";
+    const pending = interactiveProof(origin, req, async () => ({ ...binding, workspaceId: "other" }), () => true, browser);
+    const denied = assert.rejects(pending, mode === "scope" ? /CONTEXT_CHANGED/ : mode === "cancel" ? /CANCELLED/ : /TIMEOUT/);
+    if (mode === "scope") await listeners.get("message")!({ origin, source: popup, data: { type: "eiah.decision.ready.v1" } });
+    else listeners.get(mode === "cancel" ? "pagehide" : "timeout")!();
+    await denied;
+    assert.equal(sent, 0);
+    assert.equal(popup.closed, true);
+    assert.equal(listeners.size, 0);
+  }
+});

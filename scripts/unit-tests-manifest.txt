@@ -32,6 +32,7 @@
 # quando ignorados, a cobertura e NAO DEMONSTRADA e skip nunca conta como teste aprovado:
 #   - apps/api/src/services/apeWeeklyCycleV3BillingCollector.realPostgres.integration.test.ts
 #   - apps/api/src/services/apeWeeklyCycleV3BillingCycle.realPostgres.integration.test.ts
+apps/web/src/lib/runDecision.test.ts
 apps/api/src/tests/session-entitlement-shadow.contract.test.ts
 apps/api/src/tests/vertical-access-resolver.test.ts
 apps/api/src/tests/agent-chat-runtime-readiness.test.ts
