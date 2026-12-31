@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+process.env.NODE_ENV = "test";
+
 import {
   LEGACY_GOVERNANCE_UNVERIFIED_BANNER,
   RUN_ACTION_POLICY_EVALUATED_EVENT_TYPE,
@@ -309,7 +311,7 @@ test("worker does not query policy for an action absent from the canonical regis
   });
 });
 
-test("Core persisted action outside the registry remains observational through processRunPayload", async () => {
+test("Core persisted action outside the registry is refused before execution through processRunPayload", async () => {
   process.env.DATABASE_URL ??= "postgresql://user:pass@127.0.0.1:1/test";
   const { processRunPayload } = await import("../workers/runWorker");
   const order: string[] = [];
@@ -322,7 +324,9 @@ test("Core persisted action outside the registry remains observational through p
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-core-unregistered-action",
-      request: {
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "Core action outside the registry remains observational",
         metadata: {
           domain: "core",
           kind: "operation",
@@ -340,7 +344,7 @@ test("Core persisted action outside the registry remains observational through p
       return {} as any;
     },
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async () => {
       policyCalls += 1;
       return { allowed: true, reasonCode: "SCOPE_ALLOWED" } as any;
@@ -357,32 +361,18 @@ test("Core persisted action outside the registry remains observational through p
     },
   };
 
-  await processRunPayload({
+  await assert.rejects(processRunPayload({
     runId: "run-core-unregistered-action",
     tenantId: "tenant-a",
     workspaceId: "workspace-a",
     agent: "EIAH",
     prompt: "Core action outside the registry remains observational",
-    metadata: { domain: "imob", kind: "operation" },
-  }, deps);
+    metadata: { domain: "core", kind: "operation", action: "malicious.action" },
+  }, deps), /RUN_ACTION_REGISTRY_UNRESOLVED/);
 
   assert.equal(policyCalls, 0);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].type, RUN_ACTION_POLICY_EVALUATED_EVENT_TYPE);
-  assert.deepEqual(events[0].payload, {
-    specVersion: RUN_ACTION_POLICY_EVALUATED_EVENT_TYPE,
-    evaluated: false,
-    decision: "not_evaluated",
-    source: "action_registry",
-    action: "malicious.action",
-    policyVersion: null,
-    reasonCode: "INVALID_ACTION_TYPE",
-    enforcementApplied: false,
-  });
-  assert.equal(statuses.length, 1);
-  assert.equal(statuses[0].status, "running");
-  assert.equal(finalizedCalls, 1);
-  assert.deepEqual(order, ["event", "running", "cancelled"]);
+  assert.deepEqual([events.length, statuses.length, finalizedCalls, cancellationChecks], [0,0,0,0]);
+  assert.deepEqual(order, []);
 });
 
 test("worker records a fresh denied Action Policy without promoting overall governance", async () => {
@@ -422,8 +412,10 @@ test("processRunPayload replaces a forged Action Policy through the worker path"
     getRun: async () => {
       order.push("scope");
       return {
+      tenantId: "tenant-policy-worker-1", workspaceId: "workspace-policy-worker-1", agent: "EIAH", userId: "user-policy-worker-1",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
         id: "run-policy-worker-1",
-        request: {
+        request: { prompt: "avaliar action policy no worker",
           action: "adjustment.apply",
           metadata: {
             domain: "imob",
@@ -443,7 +435,7 @@ test("processRunPayload replaces a forged Action Policy through the worker path"
     },
     getAgentProfile: async () => ({ id: "EIAH" } as any),
     getRegisteredActionDefinitions: () =>
-      ({ "realestate.apply_adjustment": {} }) as any,
+      ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async (tenantId, workspaceId, action) => {
       order.push("policy");
       policyQueries.push({ tenantId, workspaceId, action });
@@ -485,6 +477,7 @@ test("processRunPayload replaces a forged Action Policy through the worker path"
       agent: "EIAH",
       prompt: "avaliar action policy no worker",
       metadata: {
+        action: "realestate.apply_adjustment",
         domain: "core",
         kind: "conversation_audit",
         actionPolicyDecision: {
@@ -551,7 +544,7 @@ test("processRunPayload rejects an unresolved Run scope before policy, events or
     },
     finalizeCancelledRunPartial: async () => undefined as any,
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async () => {
       calls.policy += 1;
       return { allowed: true, reasonCode: "SCOPE_ALLOWED" } as any;
@@ -587,12 +580,14 @@ test("processRunPayload stops before running when Action Policy event persistenc
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-event-failure",
-      request: { metadata: { domain: "core", action: "realestate.apply_adjustment" } },
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "event must precede running", metadata: { domain: "core", action: "realestate.apply_adjustment" } },
     }) as any,
     isRunUserCancelled: async () => false,
     finalizeCancelledRunPartial: async () => undefined as any,
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async (tenantId, workspaceId, action) => ({
       allowed: true,
       reasonCode: "SCOPE_ALLOWED",
@@ -632,7 +627,9 @@ test("processRunPayload rejects a null running transition result", async () => {
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-status-null",
-      request: { metadata: { domain: "core" } },
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "generic run", metadata: { domain: "core" } },
     }) as any,
     isRunUserCancelled: async () => {
       cancellationChecks += 1;
@@ -685,7 +682,9 @@ test("generic and IMOB conversation_audit runs without action are not applicable
     const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
       getRun: async () => ({
         id: `run-not-applicable-${index}`,
-        request: { metadata },
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+        request: { prompt: "no direct action", metadata },
       }) as any,
       isRunUserCancelled: async () => {
         cancellationChecks += 1;
@@ -696,7 +695,7 @@ test("generic and IMOB conversation_audit runs without action are not applicable
         return {} as any;
       },
       getAgentProfile: async () => ({ id: "EIAH" }) as any,
-      getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+      getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
       resolveScopeDecision: async () => {
         policyCalls += 1;
         return {} as any;
@@ -734,7 +733,9 @@ test("IMOB operational Run without a persisted action fails before policy, event
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-imob-missing-action",
-      request: { metadata: { domain: "imob", kind: "conversation" } },
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "operational IMOB without action", metadata: { domain: "imob", kind: "conversation" } },
     }) as any,
     isRunUserCancelled: async () => {
       calls.cancelled += 1;
@@ -742,7 +743,7 @@ test("IMOB operational Run without a persisted action fails before policy, event
     },
     finalizeCancelledRunPartial: async () => undefined as any,
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async () => {
       calls.policy += 1;
       return { allowed: true, reasonCode: "SCOPE_ALLOWED" } as any;
@@ -792,7 +793,9 @@ test("IMOB operational Run with an invalid persisted action fails before every w
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-imob-invalid-action",
-      request: {
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "persisted IMOB action is invalid",
         metadata: {
           domain: "imob",
           kind: "operation",
@@ -846,9 +849,9 @@ test("IMOB operational Run with an invalid persisted action fails before every w
       && error.reasonCode === "INVALID_ACTION_TYPE",
   );
   assert.deepEqual(calls, {
-    cancelled: 1,
+    cancelled: 0,
     finalized: 0,
-    profiles: 1,
+    profiles: 0,
     registry: 1,
     policy: 0,
     events: 0,
@@ -863,7 +866,9 @@ test("worker rejects a transported action that diverges from the persisted Run",
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
     getRun: async () => ({
       id: "run-action-mismatch",
-      request: {
+      tenantId: "tenant-a", workspaceId: "workspace-a", agent: "EIAH",
+      status: "pending", finishedAt: null, approvalStatus: "not_required", updatedAt: new Date(0),
+      request: { prompt: "mismatched action",
         action: "adjustment.apply",
         metadata: {
           domain: "imob",
@@ -875,7 +880,7 @@ test("worker rejects a transported action that diverges from the persisted Run",
     isRunUserCancelled: async () => false,
     finalizeCancelledRunPartial: async () => undefined as any,
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": {} }) as any,
+    getRegisteredActionDefinitions: () => ({ "realestate.apply_adjustment": { criticality: "low" } }) as any,
     resolveScopeDecision: async () => {
       calls.policy += 1;
       return { allowed: true, reasonCode: "SCOPE_ALLOWED" } as any;

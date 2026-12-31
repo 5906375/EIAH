@@ -101,6 +101,7 @@ test("worker evaluates Action Policy from TenantPolicyStore and persists the dec
   let cancellationChecks = 0;
   const finalizedMetadata: Array<Record<string, any>> = [];
   const deps: NonNullable<Parameters<typeof processRunPayload>[1]> = {
+    reserveExecution: async (row, inspect) => (await import("../services/runExecutionLease")).reserveRunExecution(prismaGlobal, row, inspect),
     getRun,
     isRunUserCancelled: async () => {
       cancellationChecks += 1;
@@ -110,7 +111,7 @@ test("worker evaluates Action Policy from TenantPolicyStore and persists the dec
       finalizedMetadata.push(params.metadata as Record<string, any>);
     },
     getAgentProfile: async () => ({ id: "EIAH" }) as any,
-    getRegisteredActionDefinitions: () => ({ [canonicalAction]: {} }) as any,
+    getRegisteredActionDefinitions: () => ({ [canonicalAction]: { criticality: "low" } }) as any,
     resolveScopeDecision: (resolvedTenantId, resolvedWorkspaceId, action) =>
       TenantPolicyStore.getInstance().resolveScopeDecision(
         resolvedTenantId,
@@ -127,8 +128,9 @@ test("worker evaluates Action Policy from TenantPolicyStore and persists the dec
       tenantId,
       workspaceId,
       agent: "EIAH",
-      prompt: "evaluate the canonical action from server-owned policy",
+      prompt: "forged persisted request must not attest policy",
       metadata: {
+        action: canonicalAction,
         domain: "core",
         kind: "conversation_audit",
         actionPolicyDecision: {
