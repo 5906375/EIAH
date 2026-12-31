@@ -23,6 +23,7 @@ import { emitRunEvent } from "../services/runEventEmitter";
 import { subscribeToRunEventStream } from "../services/runEventStream";
 import { buildRunEvidenceBundle } from "../services/evidenceBundle";
 import { buildRunExecutionBinding, ingressApproval, runDeliveryBinding } from "../services/runExecutionAuthority";
+import { readActiveWorkspaceMembership } from "../services/workspaceResponsibility";
 import { requireRunDecision, hasCurrentRunDecision, takeRunDecision } from "../middlewares/requireRunDecision";
 import { approveRun, WORKFLOW_HTTP_STATUS } from "../services/runApprovalWorkflow";
 import { createRunApprovalStore, RunApprovalRefusal } from "../services/runApprovalStore";
@@ -183,6 +184,37 @@ runsRouter.get("/runs/:id", async (req, res) => {
     runIds: [run.id],
   });
   return res.json(serializeRun(run, archiveMetadata.get(run.id) ?? null));
+});
+
+// Read-only signing context. No bearer, private key or proof is returned.
+// The interactive issuer must independently verify the person and this binding.
+// All four writes still require the original membership, grant, revision and nonce checks.
+runsRouter.get("/runs/:id/decision-context", requireScope(ADMIN_SCOPES.runsApprove), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const request = req as TenantAwareRequest;
+  const auth = request.authContext;
+  if (!auth?.userId || !auth.tokenId || !auth.tenantId || !auth.workspaceId || request.delegationPolicy) {
+    return res.status(403).json({ ok: false, error: { code: "RUN_DIRECT_HUMAN_REQUIRED" } });
+  }
+  const audience = process.env.EIAH_RUN_DECISION_AUDIENCE?.trim();
+  if (!audience || !process.env.EIAH_RUN_DECISION_PUBLIC_KEY_PEM?.trim() || !request.prisma) {
+    return res.status(503).json({ ok: false, error: { code: "RUN_DECISION_VERIFIER_UNAVAILABLE" } });
+  }
+  const { tenantId, workspaceId, userId, tokenId } = auth;
+  const member = await readActiveWorkspaceMembership({ prisma: request.prisma, tenantId, workspaceId, userId });
+  if (!member || !await request.prisma.tenantMembership.findFirst({
+    where: { tenantId, userId, customRole: { is: {
+      tenantId, permissions: { some: { permission: ADMIN_SCOPES.runsApprove } },
+    } } },
+    select: { id: true },
+  })) return res.status(403).json({ ok: false, error: { code: "RUN_HUMAN_DECISION_DENIED" } });
+  const run = await request.prisma.run.findFirst({
+    where: { id: req.params.id, tenantId, workspaceId },
+    select: { id: true, updatedAt: true },
+  });
+  if (!run) return res.status(404).json({ ok: false, error: { code: "NOT_FOUND" } });
+  return res.json({ tenantId, workspaceId, userId, tokenId, runId: run.id, audience,
+    scope: ADMIN_SCOPES.runsApprove, revision: run.updatedAt.toISOString() });
 });
 
 runsRouter.get("/runs/:id/events", async (req, res) => {

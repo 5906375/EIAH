@@ -3,6 +3,9 @@ import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import {
   apiAdoptRecommendation,
+  apiRejectRecommendation,
+  apiReplayRun,
+  runDecisionMessage,
   apiCancelRun,
   apiCreateSession,
   apiListRunEvents,
@@ -404,6 +407,33 @@ function humanizeEventType(type: string): string {
     "run.error": "Erro na execução",
   };
   return map[type] ?? type.replace(/^run\./, "").replace(/\./g, " ");
+}
+
+function ReplayDecision({ id }: { id: string }) {
+  const [notice, setNotice] = useState("");
+  const [sending, setSending] = useState(false);
+  const [queued, setQueued] = useState(false);
+  async function requestReplay() {
+    if (!window.confirm("Solicitar uma nova execução da Run " + id + "? Isso pode consumir recursos.")) return;
+    setSending(true);
+    setNotice("");
+    try {
+      await apiReplayRun(id);
+      setQueued(true);
+      setNotice("Reexecução solicitada. Atualize a Run para acompanhar.");
+    } catch (error) {
+      setNotice(runDecisionMessage(error));
+    } finally {
+      setSending(false);
+    }
+  }
+  return <div>
+    <button type="button" disabled={sending || queued} onClick={requestReplay}
+      className="rounded-full border border-white/20 px-3 py-1 disabled:opacity-60">
+      {sending ? "Aguardando autorização…" : "Reexecutar Run"}
+    </button>
+    {notice && <p role="status">{notice}</p>}
+  </div>;
 }
 
 export default function RunViewer({
@@ -970,6 +1000,9 @@ export default function RunViewer({
           <p className="mt-1 text-xs text-muted-foreground">ID completo: {run.id}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          {(run.status === "success" || run.status === "error") && !delegationInfo && (
+            <ReplayDecision key={run.id} id={run.id} />
+          )}
           <span className={`rounded-full px-3 py-1 font-semibold ${statusInfo.badge}`}>
             {statusInfo.label}
           </span>
@@ -1191,6 +1224,7 @@ type StructuredRecommendationViewProps = {
 
 function StructuredRecommendationView({ run, data, markdownComponents }: StructuredRecommendationViewProps) {
   const [copiedCopyKey, setCopiedCopyKey] = useState<string | null>(null);
+  const [decisionNotice, setDecisionNotice] = useState("");
   const [adoptedOverrides, setAdoptedOverrides] = useState<Record<string, boolean>>({});
   const [showMktTechnicalView, setShowMktTechnicalView] = useState(false);
   const recommendations = Array.isArray(data.recomendacoes)
@@ -1393,19 +1427,24 @@ function StructuredRecommendationView({ run, data, markdownComponents }: Structu
 
 
   const handleRecommendationAction = async (
-    action: "adopt" | "feedback",
+    action: "adopt" | "reject" | "feedback",
     payload: { key?: unknown; tatica?: unknown }
   ) => {
     if (typeof window === "undefined") return;
-    if (action === "adopt") {
+    if (action !== "feedback") {
       const key = typeof payload.key === "string" ? payload.key : undefined;
       const tatica = typeof payload.tatica === "string" ? payload.tatica : undefined;
       try {
-        await apiAdoptRecommendation(run.id, { key, tatica, adopted: true });
+        setDecisionNotice("");
+        const result = action === "adopt"
+          ? await apiAdoptRecommendation(run.id, { key, tatica, adopted: true })
+          : await apiRejectRecommendation(run.id, { key, tatica });
         const fallbackKey = key ?? tatica ?? `rec-${run.id}`;
-        setAdoptedOverrides((prev) => ({ ...prev, [fallbackKey]: true }));
+        setAdoptedOverrides((prev) => ({ ...prev, [fallbackKey]: result.recommendation.adopted }));
+        setDecisionNotice(action === "adopt" ? "Adoção registrada." : "Rejeição registrada.");
       } catch (error) {
-        console.warn("[RunViewer] falha ao marcar recomendacao como adotada", error);
+        setDecisionNotice(runDecisionMessage(error));
+        return;
       }
     }
     window.dispatchEvent(
@@ -1422,6 +1461,7 @@ function StructuredRecommendationView({ run, data, markdownComponents }: Structu
 
   useEffect(() => {
     setAdoptedOverrides({});
+    setDecisionNotice("");
   }, [run.id]);
 
   useEffect(() => {
@@ -2290,6 +2330,7 @@ function StructuredRecommendationView({ run, data, markdownComponents }: Structu
             </p>
           </header>
           <div className="space-y-3">
+            {decisionNotice && <p role="status" className="mt-2 text-sm">{decisionNotice}</p>}
             {recommendations.map((rec, index) => {
               const key = typeof rec.key === "string" ? rec.key : `rec-${index}`;
               const rawScore = typeof rec.score === "number" ? rec.score : Number(rec.score ?? 0);
@@ -2375,7 +2416,9 @@ function StructuredRecommendationView({ run, data, markdownComponents }: Structu
                         </span>
                       ) : null}
                       {critical && <span className="pill bg-amber-500/15 text-amber-200">Pontuação crítica</span>}
-                      {adopted ? <span className="pill bg-emerald-500/20 text-emerald-200">Adotada</span> : null}
+                      {adopted ? <span className="pill bg-emerald-500/20 text-emerald-200">Adotada</span>
+                              : adoptedOverrides[identityKey] === false || rec.status === "REJEITADO"
+                                ? <span className="pill text-rose-300">Rejeitada</span> : null}
                     </div>
                   </div>
                   {rationale && <p className="mt-3 text-sm text-foreground/90">{rationale}</p>}
@@ -2426,6 +2469,13 @@ function StructuredRecommendationView({ run, data, markdownComponents }: Structu
                       className="rounded-full border border-emerald-400/50 bg-emerald-400/10 px-3 py-1 font-semibold uppercase tracking-[0.3em] text-emerald-200 transition hover:border-emerald-400/70 hover:bg-emerald-400/20"
                     >
                       Marcar como adotada
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRecommendationAction("reject", rec)}
+                      className="rounded-full border border-rose-400/50 px-3 py-1 font-semibold text-rose-300 hover:bg-rose-400/10"
+                    >
+                      Rejeitar recomendação
                     </button>
                     <button
                       type="button"

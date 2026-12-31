@@ -2,6 +2,8 @@ import type { FrontDoorDiscoveryRequest, LogisticaContextAccess } from "@eiah/co
 // Cliente minimalista com tipos e helpers.
 // Ajuste BASE_URL e a forma de obter token/header do projeto.
 
+import { interactiveProof, validateProof, type DecisionRequest, type DecisionContext } from "./runDecision";
+export { runDecisionMessage } from "./runDecision";
 import { getSession, subscribeSession, updateSession } from "@/state/sessionStore";
 import { presentationIdentityFromProfile } from "@/state/presentationIdentity";
 import type { ImobPropertyType } from "@/features/imob/propertyTypes";
@@ -32,7 +34,10 @@ const VITE_ENV = (import.meta as ImportMeta & { env?: Record<string, string | un
 export const BASE_URL = VITE_ENV.VITE_API_URL || "https://dev.api.eiah.ai/api";
 
 let cachedSession = getSession();
+let decisionEpoch = 0;
 subscribeSession((next) => {
+  if (next.token !== cachedSession.token || next.userId !== cachedSession.userId ||
+      next.tenantId !== cachedSession.tenantId || next.workspaceId !== cachedSession.workspaceId) decisionEpoch++;
   cachedSession = next;
 });
 
@@ -4407,25 +4412,51 @@ export async function apiGetImobChatConversationExport(conversationId: string) {
 }
 
 // The trusted signing surface supplies a fresh proof for this exact body and revision.
-type RunProofRequest = Readonly<{ operation: "approve" | "adopt" | "reject" | "replay"; runId: string; body: string;
-  tenantId: typeof cachedSession.tenantId; workspaceId: typeof cachedSession.workspaceId }>;
-let runProofProvider: ((request: RunProofRequest) => Promise<string>) | undefined;
+let runProofProvider: ((request: DecisionRequest) => Promise<string>) | undefined;
 export function setRunDecisionProofProvider(provider: typeof runProofProvider) {
+  decisionEpoch++;
   runProofProvider = provider;
 }
-async function runDecisionPost(operation: RunProofRequest["operation"], runId: string, data: unknown, proof?: string): Promise<RequestInit> {
-  const body = JSON.stringify(data ?? {});
-  const { tenantId, workspaceId, token } = cachedSession;
-  const signature = proof ?? await runProofProvider?.({ operation, runId, body, tenantId, workspaceId });
-  if (cachedSession.token !== token || cachedSession.tenantId !== tenantId || cachedSession.workspaceId !== workspaceId)
+
+const decisionsInFlight = new Set<string>();
+async function runDecisionPost<T extends { ok: boolean }>(
+  operation: DecisionRequest["operation"], runId: string, data: unknown, proof?: string,
+): Promise<T> {
+  const { tenantId, workspaceId, token, userId } = cachedSession;
+  if (!token || !tenantId || !workspaceId || !runId.trim() || /[/?#\\]/.test(runId) || runId === "." || runId === "..")
     throw new Error("RUN_DECISION_CONTEXT_CHANGED");
-  if (signature !== undefined && !/^v1\.[a-f0-9]{32}\.\d{13}\.\d{13}\.[A-Za-z0-9_-]{86}$/.test(signature))
-    throw new Error("RUN_DECISION_PROOF_INVALID");
-  return { method: "POST", body, ...(signature ? { headers: { "X-EIAH-Run-Decision": signature }, redirect: "error" } : {}) };
+  const epoch = decisionEpoch;
+  const current = () => epoch === decisionEpoch && token === cachedSession.token && userId === cachedSession.userId &&
+    tenantId === cachedSession.tenantId && workspaceId === cachedSession.workspaceId;
+  const base = "/runs/" + encodeURIComponent(runId);
+  const suffix = { approve: "approve", adopt: "recommendations/adopt", reject: "recommendations/reject", replay: "replay" };
+  const body = JSON.stringify(data ?? {});
+  const request = Object.freeze({ operation, runId, body, tenantId, workspaceId });
+  if (decisionsInFlight.has(runId)) throw new Error("RUN_DECISION_BUSY");
+  decisionsInFlight.add(runId);
+  try {
+    const signature = proof ?? await (runProofProvider ? runProofProvider(request) :
+      interactiveProof(VITE_ENV.VITE_RUN_DECISION_AUTHORIZER_URL, request, async () => {
+        const context = await http<DecisionContext>(base + "/decision-context", {
+          method: "GET", cache: "no-store", redirect: "error",
+        });
+        if (userId && context.userId !== userId) throw new Error("RUN_DECISION_CONTEXT_CHANGED");
+        return context;
+      }, current));
+    if (!current()) throw new Error("RUN_DECISION_CONTEXT_CHANGED");
+    const result = await http<T>(base + "/" + suffix[operation], {
+      method: "POST", body, headers: { "X-EIAH-Run-Decision": validateProof(signature) },
+      redirect: "error", cache: "no-store",
+    });
+    if (!current() || result?.ok !== true) throw new Error("RUN_DECISION_CONTEXT_CHANGED");
+    return result;
+  } finally {
+    decisionsInFlight.delete(runId);
+  }
 }
 
 export async function apiApproveRun(id: string, body?: { parentRunId?: string | null }, proof?: string) {
-  return http<{ ok: boolean; event: RunEvent }>(`/runs/${id}/approve`, await runDecisionPost("approve", id, body, proof));
+  return runDecisionPost<{ ok: boolean; event: RunEvent }>("approve", id, body, proof);
 }
 
 export async function apiCancelRun(id: string) {
@@ -4440,12 +4471,12 @@ export async function apiAdoptRecommendation(
   body: { key?: string; tatica?: string; adopted?: boolean },
   proof?: string
 ) {
-  return http<{
+  return runDecisionPost<{
     ok: boolean;
     updatedResponse: boolean;
     recommendation: { key: string; adopted: boolean; status: string };
     event: RunEvent;
-  }>(`/runs/${runId}/recommendations/adopt`, await runDecisionPost("adopt", runId, body, proof));
+  }>("adopt", runId, body, proof);
 }
 
 export async function apiRejectRecommendation(
@@ -4453,12 +4484,12 @@ export async function apiRejectRecommendation(
   body: { key?: string; tatica?: string; reason?: string },
   proof?: string
 ) {
-  return http<{
+  return runDecisionPost<{
     ok: boolean;
     updatedResponse: boolean;
     recommendation: { key: string; adopted: boolean; status: string };
     event: RunEvent;
-  }>(`/runs/${runId}/recommendations/reject`, await runDecisionPost("reject", runId, body, proof));
+  }>("reject", runId, body, proof);
 }
 
 export async function apiSubmitRunFeedback(
@@ -5905,7 +5936,7 @@ export async function apiApplyImobAttachmentCrmSuggestion(input: {
 }
 
 export async function apiReplayRun(id: string, proof?: string) {
-  return http<{ ok: boolean; data: Run; replayed: boolean }>(`/runs/${id}/replay`, await runDecisionPost("replay", id, {}, proof));
+  return runDecisionPost<{ ok: boolean; data: Run; replayed: boolean }>("replay", id, {}, proof);
 }
 
 // ─── IMOB Contract Intake API ──────────────────────────────────────────────────
