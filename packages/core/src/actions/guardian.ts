@@ -1,3 +1,4 @@
+import {lstat, realpath} from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { registerAction } from "./actionRegistry";
@@ -37,12 +38,13 @@ function buildStepOutput(input: z.infer<typeof guardianChecklistStepOutputSchema
   return guardianChecklistStepOutputSchema.parse(input);
 }
 
-async function checkRuntimeHealth() {
-  const baseUrl = process.env.GUARDIAN_RUNTIME_HEALTH_URL?.trim() || "http://127.0.0.1:8080/api/health";
+type LocalHealth = () => Promise<{ok:boolean;json:()=>Promise<unknown>}>;
+async function checkRuntimeHealth(local?:LocalHealth) {
+  const baseUrl = local ? "" : process.env.GUARDIAN_RUNTIME_HEALTH_URL?.trim() || "http://127.0.0.1:8080/api/health";
   const verifiedAt = new Date().toISOString();
 
   try {
-    const response = await fetch(baseUrl, { method: "GET" });
+    const response = local ? await local() : await fetch(baseUrl, { method: "GET" });
     const body = (await response.json()) as Record<string, unknown>;
     const status = typeof body.status === "string" ? body.status : "unhealthy";
     const dependencies =
@@ -82,8 +84,7 @@ async function checkRuntimeHealth() {
   }
 }
 
-async function checkGoLiveArtifacts() {
-  const root = resolveGuardianRepoRoot();
+async function checkGoLiveArtifacts(root = resolveGuardianRepoRoot()) {
   const verifiedAt = new Date().toISOString();
   const artifacts = getGuardianGoLiveArtifactPaths(root);
   const checks = await Promise.all(
@@ -122,8 +123,7 @@ async function checkGoLiveArtifacts() {
   });
 }
 
-async function checkEnvironmentSegregation() {
-  const root = resolveGuardianRepoRoot();
+async function checkEnvironmentSegregation(root = resolveGuardianRepoRoot()) {
   const verifiedAt = new Date().toISOString();
   const artifacts = getGuardianEnvironmentSegregationArtifactPaths(root);
   const checks = await Promise.all(
@@ -169,8 +169,7 @@ async function checkEnvironmentSegregation() {
   });
 }
 
-async function checkRollbackReadiness() {
-  const root = resolveGuardianRepoRoot();
+async function checkRollbackReadiness(root = resolveGuardianRepoRoot()) {
   const verifiedAt = new Date().toISOString();
   const rollbackPath = path.join(root, "ops/evidence/latest/domain-go-live/rollback-plan.md");
   const rollbackContent = await readGuardianFileIfExists(rollbackPath);
@@ -190,8 +189,7 @@ async function checkRollbackReadiness() {
   });
 }
 
-async function checkGoLivePolicy() {
-  const root = resolveGuardianRepoRoot();
+async function checkGoLivePolicy(root = resolveGuardianRepoRoot()) {
   const verifiedAt = new Date().toISOString();
   const adrPath = path.join(root, "docs/adr/ADR-001-domain-runtime-stack.md");
   const policyEvidencePath = path.join(
@@ -229,8 +227,7 @@ async function checkGoLivePolicy() {
   });
 }
 
-async function checkEdgeProtection() {
-  const root = resolveGuardianRepoRoot();
+async function checkEdgeProtection(root = resolveGuardianRepoRoot()) {
   const verifiedAt = new Date().toISOString();
   const artifacts = getGuardianEdgeProtectionArtifactPaths(root);
   const checks = await Promise.all(
@@ -362,4 +359,27 @@ export function registerGuardianActions() {
       output: await checkEdgeProtection(),
     }),
   });
+}
+
+// Private shadow adapter. The call path never falls back to the runtime URL.
+// Supply a dedicated read-only local fixture root and a backend-owned health reader.
+export async function readCollectiveGuardianChecks(root:string,local:LocalHealth,signal:AbortSignal) {
+  if (!path.isAbsolute(root) || typeof local!=="function" || signal.aborted) throw Error("GUARDIAN_LOCAL_ONLY");
+  if (root === path.parse(root).root || await realpath(root)!==root) throw Error("GUARDIAN_ROOT");
+  for (const {absolutePath} of [...getGuardianGoLiveArtifactPaths(root),
+    ...getGuardianEnvironmentSegregationArtifactPaths(root),...getGuardianEdgeProtectionArtifactPaths(root)]) {
+    const stat=await lstat(absolutePath).catch((e:NodeJS.ErrnoException)=>{
+      if(e.code==="ENOENT")return null;
+      throw e;
+    });
+    if(stat && (!stat.isFile() || stat.size>4194304 || await realpath(absolutePath)!==absolutePath))
+      throw Error("GUARDIAN_ARTIFACT");
+  }
+  const [health,artifacts,segregation,rollback,policy,edge]=await Promise.all([
+    checkRuntimeHealth(local), checkGoLiveArtifacts(root), checkEnvironmentSegregation(root),
+    checkRollbackReadiness(root), checkGoLivePolicy(root), checkEdgeProtection(root)
+  ]);
+  if(signal.aborted)throw Error("GUARDIAN_ABORTED");
+  return {checkRuntimeHealth:health,checkGoLiveArtifacts:artifacts,checkEnvironmentSegregation:segregation,
+    checkRollbackReadiness:rollback,checkGoLivePolicy:policy,checkEdgeProtection:edge};
 }

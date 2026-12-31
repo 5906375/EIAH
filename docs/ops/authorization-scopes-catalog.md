@@ -2,7 +2,7 @@
 
 ## Fonte canônica
 
-A fonte única versionada para scopes administrativos de Actions e Tools é
+A fonte única versionada para scopes administrativos de Actions, Tools e Runs é
 `packages/core/src/security/adminScopes.ts`.
 
 O catálogo registra nomes e finalidade. A presença de um scope no catálogo
@@ -47,6 +47,21 @@ Tools nas rotas explicitamente protegidas:
 
 - `POST /api/tools`
 - `GET /api/tools (administrative/global/cross-tenant listing)`
+
+## Decisão AUTHZ-RUNS
+
+A matriz `docs/ops/authz-runs-scope-matrix.md` separa as oito mutações.
+O catálogo registra `ratifiedAt` nulo para esta decisão. Nenhum grant é automático.
+
+| Escopo | Rotas |
+| --- | --- |
+| `runs.write` | `POST /api/runs/:id/feedback` |
+| `runs.execute` | `POST /api/runs`, `POST /api/runs/:id/cancel`, `POST /api/runs/:id/conversation/finalize` |
+| `runs.approve` | `POST /api/runs/:id/approve`, `POST /api/runs/:id/recommendations/adopt`, `POST /api/runs/:id/recommendations/reject`, `POST /api/runs/:id/replay` |
+
+As quatro decisões exigem também autorização humana individual vinculada à operação.
+O escopo legado `runs:write` não substitui nenhum dos três escopos acima.
+O registro da matriz não ativa o verificador nem comprova concessões em produção.
 
 ## Decisão AUTHZ-SCOPE-1 — autoridade comercial
 

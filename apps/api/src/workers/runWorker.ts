@@ -1,3 +1,9 @@
+import { assertRunAssignmentBinding } from "../services/runExecutionAuthority";
+import { captureRunDelivery, type RunDelivery } from "@eiah/core/queue/runQueue";
+import { inspectDelivery } from "../services/p1RunDelivery";
+import { assertRunIdentity, resolveOwnedRunQueue } from "@eiah/core/queue/runQueue";
+import { reserveRunExecution, type RunExecutionLease } from "../services/runExecutionLease";
+import { isDeepStrictEqual } from "node:util";
 import { Buffer } from "node:buffer";
 import { redactUrlCredentials } from "../services/redactUrlCredentials";
 import crypto from "node:crypto";
@@ -68,6 +74,13 @@ import type { QueueEvents } from "bullmq";
    Billing, Profiles, Runs, Run Events
    ────────────────────────────────────────────── */
 import { estimateCostCents, chargeRun } from "../services/billing";
+import {
+  buildRunExecutionBinding,
+  evaluateWorkerExecutionAuthority,
+  readExecutionAuthority,
+  readRunAction,
+  resolveRunApprovalRequirement,
+} from "../services/runExecutionAuthority";
 import { getAgentProfile, resolveAgentId } from "../services/agents";
 import {
   finalizeRunRecord,
@@ -412,7 +425,7 @@ async function finalizeCancelledRunPartial(params: {
     | null
     | undefined;
   estimate?: number | null;
-}) {
+}, finish: typeof finalizeRunRecord = finalizeRunRecord, deferDebit = false) {
   const existing = await getRun({
     prisma: prismaGlobal,
     id: params.runId,
@@ -455,7 +468,7 @@ async function finalizeCancelledRunPartial(params: {
     partial: true,
   };
 
-  await finalizeRunRecord({
+  await finish({
     runId: params.runId,
     tenantId: params.tenantId,
     workspaceId: params.workspaceId,
@@ -486,7 +499,7 @@ async function finalizeCancelledRunPartial(params: {
     workspaceId: params.workspaceId,
   });
 
-  if (typeof derivedCostCents === "number" && Number.isFinite(derivedCostCents) && derivedCostCents > 0) {
+  if (!deferDebit && typeof derivedCostCents === "number" && Number.isFinite(derivedCostCents) && derivedCostCents > 0) {
     await chargeRun({
       tenantId: params.tenantId,
       workspaceId: params.workspaceId,
@@ -1053,6 +1066,7 @@ function getIntentKeyHints(prompt: string) {
 }
 
 export type RunWorkerGovernanceDeps = {
+  reserveExecution?: (row: WorkerRun, inspect: (row: WorkerRun, now: Date) => void) => Promise<RunExecutionLease>;
   getRun: typeof getRun;
   isRunUserCancelled: typeof isRunUserCancelled;
   finalizeCancelledRunPartial: typeof finalizeCancelledRunPartial;
@@ -1070,6 +1084,7 @@ export type RunWorkerGovernanceDeps = {
 
 function createDefaultRunWorkerGovernanceDeps(): RunWorkerGovernanceDeps {
   return {
+    reserveExecution: (row, inspect) => reserveRunExecution(prismaGlobal, row, inspect),
     getRun,
     isRunUserCancelled,
     finalizeCancelledRunPartial,
@@ -1099,11 +1114,109 @@ export class RunWorkerScopeError extends Error {
   }
 }
 
+type WorkerRun = NonNullable<Awaited<ReturnType<typeof getRun>>>;
+
+function workerRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("RUN_INVALID_EXECUTION_RECORD");
+  }
+  return value as Record<string, unknown>;
+}
+
+// An eligibility check is not a claim. No status mutation or recovery on denial.
+function checkWorkerEligibility(
+  run: WorkerRun,
+  payload: RunQueuePayload,
+  definitions: ReturnType<typeof getRegisteredActionDefinitions>,
+  now: Date,
+) {
+  assertRunAssignmentBinding(run, payload, false);
+  if (run.id !== payload.runId || run.tenantId !== payload.tenantId ||
+      run.workspaceId !== payload.workspaceId || (run.userId ?? null) !== (payload.userId ?? null) ||
+      !run.agent || resolveAgentId(run.agent) !== resolveAgentId(payload.agent)) {
+    throw new Error("RUN_QUEUE_PAYLOAD_MISMATCH");
+  }
+  if (run.status !== "pending" || run.finishedAt !== null) {
+    throw new Error("RUN_NOT_ELIGIBLE");
+  }
+  const request = workerRecord(run.request);
+  const stored = workerRecord(request.metadata ?? {});
+  const queued = workerRecord(payload.metadata ?? {});
+  const persisted = resolvePersistedRunActionAuthority({
+    request: run.request,
+    requireCanonicalImobAction: true,
+  });
+  const action = persisted.action ?? readRunAction(stored);
+  const transported = readRunAction(queued);
+  if (action && transported && !runActionsCanonicallyMatch(action, transported)) {
+    throw new RunActionValidationError("Queue action does not match the persisted Run action.", {
+      attemptedAction: transported, domain: persisted.domain, kind: persisted.kind,
+    });
+  }
+  if (Boolean(action) !== Boolean(transported)) throw new Error("RUN_QUEUE_PAYLOAD_MISMATCH");
+  for (const value of [request.action, stored.action, stored.actionName, queued.action, queued.actionName]) {
+    if (value != null && (!action || typeof value !== "string" || !runActionsCanonicallyMatch(value, action))) {
+      throw new Error("RUN_ACTION_CONFLICT");
+    }
+  }
+  const names = action ? Object.keys(definitions).filter(
+    name => name.trim().toLowerCase() === action.toLowerCase(),
+  ) : [];
+  const registered = names.length === 1 ? definitions[names[0]!] : undefined;
+  if (action && (!registered || !["low", "medium", "high", "critical"].includes(registered.criticality ?? ""))) {
+    throw new Error("RUN_ACTION_REGISTRY_UNRESOLVED");
+  }
+
+  // Normalize only an already matched action. No queue metadata can supply authority.
+  const material = { tenantId: run.tenantId, workspaceId: run.workspaceId, agent: run.agent };
+  const normalized = { ...queued, action: readRunAction(stored) ?? undefined, actionName: undefined };
+  if (typeof request.prompt !== "string" || request.prompt !== payload.prompt ||
+      buildRunExecutionBinding({ ...material, prompt: request.prompt, metadata: stored }) !==
+      buildRunExecutionBinding({ ...material, prompt: payload.prompt, metadata: normalized })) {
+    throw new Error("RUN_QUEUE_PAYLOAD_MISMATCH");
+  }
+  const requirement = resolveRunApprovalRequirement({
+    metadata: { ...stored, action }, actionCriticality: registered?.criticality,
+  });
+  const decision = evaluateWorkerExecutionAuthority({
+    run, requirement, now, payload: { agent: run.agent, prompt: payload.prompt, metadata: normalized },
+  });
+  if (!decision.execute) throw new Error(decision.reasonCode);
+  if (run.approvalStatus === "approved") {
+    const record = readExecutionAuthority(run.request);
+    const approval = record?.approval;
+    if (!record || !approval || record.rejection != null || record.policyVersion !== requirement.policyVersion ||
+        (record.level !== "privileged" && record.level !== "user_confirmation") ||
+        (requirement.level === "privileged" && record.level !== "privileged") ||
+        typeof approval.approvedBy !== "string" || !approval.approvedBy.trim() ||
+        approval.approvedBy !== run.approvedBy || !(run.approvedAt instanceof Date) ||
+        !Number.isFinite(run.approvedAt.getTime()) || run.approvedAt > now ||
+        run.approvedAt < run.createdAt || approval.approvedAt !== run.approvedAt.toISOString()) {
+      throw new Error("RUN_APPROVAL_INCONSISTENT");
+    }
+  } else if (run.approvalStatus !== "not_required" || stored.executionAuthority != null ||
+             run.approvedAt != null || run.approvedBy != null) {
+    throw new Error("RUN_APPROVAL_INCONSISTENT");
+  }
+
+  // Approved publication attaches a transport signature after the transaction.
+  // The existing intent verifier remains responsible for authenticating it.
+  const projected = projectPersistedRunActionMetadata(stored, { ...persisted, action });
+  const metadata = {
+    ...projected,
+    ...(run.approvalStatus === "approved" && typeof queued.intentSignature === "string"
+      ? { intentSignature: queued.intentSignature } : {}),
+  };
+  return { persisted, metadata };
+}
+
 export async function processRunPayload(
   payload: RunQueuePayload,
   deps: RunWorkerGovernanceDeps = createDefaultRunWorkerGovernanceDeps(),
+  delivery?: RunDelivery, owns?: () => boolean,
 ) {
-    const { runId, tenantId, workspaceId, userId, prompt, metadata } = payload;
+    if (delivery || (payload && ("p1IntentJobId" in payload || "p1AttemptRef" in payload))) assertRunIdentity(payload);
+    const { runId, tenantId, workspaceId, userId, prompt } = payload;
     const agent = resolveAgentId(payload.agent ?? "");
     if (!runId || !tenantId || !workspaceId || !agent || !prompt) {
       workerLogger.error(
@@ -1112,11 +1225,6 @@ export async function processRunPayload(
       );
       return;
     }
-
-    let sanitizedQueueMetadata = sanitizeRunGovernanceMetadataForWorker(metadata, {
-      tenantIdPresent: true,
-      workspaceIdPresent: true,
-    });
 
     const scopedRun = await deps.getRun({
       id: runId,
@@ -1131,33 +1239,49 @@ export async function processRunPayload(
       throw new RunWorkerScopeError("preflight");
     }
 
-    const persistedActionAuthority = resolvePersistedRunActionAuthority({
-      request: scopedRun.request,
-      requireCanonicalImobAction: true,
-    });
-    const transportedAction =
-      typeof sanitizedQueueMetadata.action === "string"
-        ? sanitizedQueueMetadata.action.trim()
-        : "";
-    if (
-      persistedActionAuthority.action
-      && transportedAction
-      && !runActionsCanonicallyMatch(persistedActionAuthority.action, transportedAction)
-    ) {
-      throw new RunActionValidationError("Queue action does not match the persisted Run action.", {
-        attemptedAction: transportedAction,
-        domain: persistedActionAuthority.domain,
-        kind: persistedActionAuthority.kind,
-      });
+    const control = await inspectDelivery(prismaGlobal, payload, {runId,tenantId,workspaceId}, delivery, owns);
+    if (control === "terminal") return;
+    if (control?.isP1 && !control.beforeEffect) throw new Error("RUN_P1_EFFECT_POLICY_REQUIRED");
+    if (control?.isP1 && scopedRun.status !== "pending") throw new Error("RUN_P1_STALE");
+    if (["running", "success", "error", "blocked"].includes(scopedRun.status)) {
+      workerLogger.info({ runId, status: scopedRun.status }, "run.worker.delivery_skipped");
+      return;
     }
-    sanitizedQueueMetadata = sanitizeRunGovernanceMetadataForWorker(
-      projectPersistedRunActionMetadata(sanitizedQueueMetadata, persistedActionAuthority),
-      {
-        tenantIdPresent: true,
-        workspaceIdPresent: true,
-      },
-    );
+    const definitions = deps.getRegisteredActionDefinitions();
+    const { persisted: persistedActionAuthority, metadata: trustedMetadata } =
+      checkWorkerEligibility(scopedRun, payload, definitions, new Date());
+    let sanitizedQueueMetadata = sanitizeRunGovernanceMetadataForWorker(trustedMetadata, {
+      tenantIdPresent: true,
+      workspaceIdPresent: true,
+    });
 
+    // Both production queue consumers use the default reservation. The legacy
+    // injected unit seam can only intercept the transition inside a test process.
+    if (!deps.reserveExecution && (process.env.NODE_ENV !== "test" || deps.updateRunStatus === updateRunStatus)) {
+      throw new Error("RUN_EXECUTION_RESERVATION_REQUIRED");
+    }
+    const lease = control
+      ? await reserveRunExecution(prismaGlobal, scopedRun, (row, now) => {
+          checkWorkerEligibility(row,payload,deps.getRegisteredActionDefinitions(),now);
+        },control)
+      : deps.reserveExecution
+      ? await deps.reserveExecution(scopedRun, (row, now) => {
+          checkWorkerEligibility(row, payload, deps.getRegisteredActionDefinitions(), now);
+        })
+      : undefined;
+    if (deps.reserveExecution && !lease) throw new Error("RUN_EXECUTION_RESERVATION_REQUIRED");
+    const guardP1Effect = async (kind: Parameters<import("../services/p1RunEffects.js").P1EffectBoundary>[0]) => {
+      if (!control?.isP1) return;
+      if (!control.beforeEffect || !control.owns()) throw new Error("RUN_P1_EFFECT_POLICY_REQUIRED");
+      await control.beforeEffect(kind);
+      if (!control.owns()) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+    };
+    const finishRun: typeof finalizeRunRecord = input => finalizeRunRecord(input, control?.finish);
+    const cancelRun = (input: Parameters<typeof finalizeCancelledRunPartial>[0]) =>
+      finalizeCancelledRunPartial(input, finishRun, !!control?.isP1);
+    const cancelViaDeps = control?.isP1 ? cancelRun : deps.finalizeCancelledRunPartial;
+    let processingFailed = false;
+    try {
     const logger = bindLogger(workerLogger, {
       runId,
       tenantId,
@@ -1169,7 +1293,8 @@ export async function processRunPayload(
 
     if (await deps.isRunUserCancelled({ runId, tenantId, workspaceId })) {
       logger.info("run.worker.cancelled_before_start");
-      await deps.finalizeCancelledRunPartial({
+      await lease?.checkpoint();
+      await cancelViaDeps({
         agentId: agent,
         runId,
         tenantId,
@@ -1191,7 +1316,8 @@ export async function processRunPayload(
         },
         "run.worker.aborted"
       );
-      await finalizeRunRecord({
+      await lease?.checkpoint();
+      await finishRun({
         runId,
         tenantId,
         workspaceId,
@@ -1216,7 +1342,7 @@ export async function processRunPayload(
 
     const actionPolicyEvaluation = await evaluateRunActionPolicy({
       metadata: sanitizedQueueMetadata,
-      registeredActionNames: Object.keys(deps.getRegisteredActionDefinitions()),
+      registeredActionNames: Object.keys(definitions),
       resolveScopeDecision: (action) =>
         deps.resolveScopeDecision(tenantId, workspaceId, action),
     });
@@ -1246,6 +1372,7 @@ export async function processRunPayload(
             }
           : actionPolicyEvaluation.eventPayload;
 
+      await lease?.checkpoint();
       await deps.emitRunEvent({
         runId,
         tenantId,
@@ -1263,6 +1390,7 @@ export async function processRunPayload(
           `Action "${actionPolicyEvaluation.actionPolicyDecision?.action}" denied by tenant policy`;
         const policyError = Object.assign(new Error(message), { reasonCode });
 
+        await lease?.checkpoint();
         await (deps.persistRunFailureEvidence ?? persistRunFailureEvidence)(
           {
             error: policyError,
@@ -1283,7 +1411,7 @@ export async function processRunPayload(
           },
           {
             appendSclRecord,
-            finalizeRunRecord,
+            finalizeRunRecord: finishRun,
             emitRunEvent: deps.emitRunEvent,
           },
         );
@@ -1292,13 +1420,25 @@ export async function processRunPayload(
       }
     }
 
-    const runningRun = await deps.updateRunStatus({
+    // Detect stale decisions across asynchronous profile and policy checks.
+    // Production repeats the check under the database row lock during start().
+    const current = await deps.getRun({ id: runId, tenantId, workspaceId });
+    if (!current || !(current.updatedAt instanceof Date) || !(scopedRun.updatedAt instanceof Date) ||
+        current.updatedAt.getTime() !== scopedRun.updatedAt.getTime() ||
+        current.approvalStatus !== scopedRun.approvalStatus ||
+        !isDeepStrictEqual(current.request, scopedRun.request)) {
+      throw new Error("RUN_EXECUTION_REVISION_CHANGED");
+    }
+    checkWorkerEligibility(current, payload, deps.getRegisteredActionDefinitions(), new Date());
+    const metadata = sanitizedQueueMetadata;
+    const runningRun = lease ? await lease.start() : await deps.updateRunStatus({
       runId,
       tenantId,
       workspaceId,
       status: "running",
       startedAt: new Date(),
     });
+    if (!lease && runningRun) throw new Error("RUN_EXECUTION_RESERVATION_REQUIRED");
     if (!runningRun) {
       logger.error(
         { reasonCode: RUN_WORKER_SCOPE_REASON_CODES[0], stage: "running_transition" },
@@ -1310,7 +1450,8 @@ export async function processRunPayload(
 
     if (await deps.isRunUserCancelled({ runId, tenantId, workspaceId })) {
       logger.info("run.worker.cancelled_after_start");
-      await deps.finalizeCancelledRunPartial({
+      await lease?.checkpoint();
+      await cancelViaDeps({
         agentId: agent,
         runId,
         tenantId,
@@ -1566,7 +1707,7 @@ export async function processRunPayload(
               prompt: promptForExecution,
               metadata: runtimeMetadataResolved,
             };
-          const version = resolveMcpToolVersion(payload.metadata, mcpConfig.defaultVersion);
+          const version = resolveMcpToolVersion(metadata, mcpConfig.defaultVersion);
           const tool = await ToolRegistry.get(actionName, version, tenantId);
           if (!tool) {
             const missingToolContractBlock = resolveMissingToolContractDecision(
@@ -1611,6 +1752,8 @@ export async function processRunPayload(
             tool
           );
           if (localAction) {
+            if (control?.isP1) await guardP1Effect("action");
+            await lease?.checkpoint();
             const localResult = await executeRegisteredAction(actionName, {
               action: actionName,
               input: effectivePayload,
@@ -1676,6 +1819,8 @@ export async function processRunPayload(
           const executor = new MCPExecutor(tool);
           let result: unknown;
           try {
+            if (control?.isP1) await guardP1Effect("executor");
+            await lease?.checkpoint();
             result = await executor.run(effectivePayload, {
               tenantId,
               workspaceId,
@@ -1765,9 +1910,13 @@ export async function processRunPayload(
 
             if (mcpConfig.proxyAll) {
               // When proxy is enabled, execute via MCP directly (no BullMQ hop).
+              if (control?.isP1) await guardP1Effect("mcp");
+              await lease?.checkpoint();
               return await mcpExecutorTool.run(step.action, inputPayload, orchestratorContext);
             }
 
+            if (control?.isP1) await guardP1Effect("publish-action");
+            await lease?.checkpoint();
             const job = await publishAction({
               action: step.action,
               input: inputPayload,
@@ -1884,6 +2033,8 @@ export async function processRunPayload(
             );
           }
 
+          if (control?.isP1) await guardP1Effect("capability");
+          await lease?.checkpoint();
           const capabilityResult = await executeCapability({
             request: {
               capability: "chat_response",
@@ -2021,6 +2172,8 @@ export async function processRunPayload(
         declaredProfileActions
       );
 
+      if (control?.isP1) await guardP1Effect("orchestrator");
+      await lease?.checkpoint();
       context = await orchestrator.run({
         objective: prompt,
         tenantId,
@@ -2122,6 +2275,8 @@ export async function processRunPayload(
       });
 
       if (conversationPersistence.persistShortTermMemory) {
+        if (control?.isP1) await guardP1Effect("memory");
+        await lease?.checkpoint();
         await persistRunMemory(memoryService, memoryScope, {
           runId,
           prompt: promptForExecution,
@@ -2189,6 +2344,8 @@ export async function processRunPayload(
           },
         });
 
+        if (control?.isP1) await guardP1Effect("scl");
+        await lease?.checkpoint();
         const scl = await appendSclRecord({
           prisma: prismaGlobal,
           tenantId,
@@ -2264,7 +2421,8 @@ export async function processRunPayload(
             reason,
           });
 
-          await finalizeRunRecord({
+          await lease?.checkpoint();
+          await finishRun({
             runId,
             tenantId,
             workspaceId,
@@ -2308,6 +2466,7 @@ export async function processRunPayload(
         });
       }
 
+      await lease?.checkpoint();
       await persistRunProgressSnapshot({
         agentId: agent,
         runId,
@@ -2330,7 +2489,8 @@ export async function processRunPayload(
 
       if (await isRunUserCancelled({ runId, tenantId, workspaceId })) {
         logger.info("run.worker.cancelled_before_finalize");
-        await finalizeCancelledRunPartial({
+        await lease?.checkpoint();
+        await cancelRun({
           agentId: agent,
           runId,
           tenantId,
@@ -2420,6 +2580,8 @@ export async function processRunPayload(
         },
       };
 
+      if (control?.isP1) await guardP1Effect("scl");
+      await lease?.checkpoint();
       const scl = await appendSclRecord({
         prisma: prismaGlobal,
         tenantId,
@@ -2487,7 +2649,8 @@ export async function processRunPayload(
         },
       };
 
-      await finalizeRunRecord({
+      await lease?.checkpoint();
+      await finishRun({
         runId,
         tenantId,
         workspaceId,
@@ -2499,13 +2662,15 @@ export async function processRunPayload(
         sclTxId: scl.txId,
       });
 
-      const charged = await chargeRun({
+      if (control?.isP1 && !control.owns()) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+      await lease?.checkpoint();
+      const charged = control?.isP1 ? false : await chargeRun({
         tenantId,
         workspaceId,
         runId,
         costCents: estimate,
       });
-      if (!charged) {
+      if (!control?.isP1 && !charged) {
         logger.warn(
           { runId, tenantId, workspaceId },
           "run.worker.charge_skipped_due_to_scope"
@@ -2580,6 +2745,8 @@ export async function processRunPayload(
 
       // ✔ DISPARA SEMPRE O RUN ATIVO UNIVERSAL (SEM IF)
       const runAtivoJob: ScopedRunAtivoJobPayload = { runId, tenantId, workspaceId };
+      if (control?.isP1) await guardP1Effect("ativo");
+      await lease?.checkpoint();
       await enqueueRunAtivoUniversal(runAtivoJob);
 
       // IMOB post-run mutation enqueue — P5
@@ -2597,7 +2764,9 @@ export async function processRunPayload(
         imobActionId &&
         (IMOB_DISPATCHER_ACTION_IDS as readonly string[]).includes(imobActionId)
       ) {
-        enqueueImobRunCompletedLazy({
+        if (control?.isP1) await guardP1Effect("imob");
+        await lease?.checkpoint();
+        await enqueueImobRunCompletedLazy({
           runId,
           tenantId,
           workspaceId,
@@ -2613,9 +2782,12 @@ export async function processRunPayload(
       }
 
     } catch (error) {
+      if (control?.isP1) throw error;
+      await lease?.checkpoint();
       if (await isRunUserCancelled({ runId, tenantId, workspaceId })) {
         logger.info("run.worker.cancelled_during_error_handling");
-        await finalizeCancelledRunPartial({
+        await lease?.checkpoint();
+        await cancelRun({
           agentId: agent,
           runId,
           tenantId,
@@ -2646,6 +2818,7 @@ export async function processRunPayload(
         "run.worker.failed"
       );
 
+      await lease?.checkpoint();
       await persistRunFailureEvidence(
         {
           error,
@@ -2680,7 +2853,7 @@ export async function processRunPayload(
           usage: snapshot?.usage ?? null,
           }),
         },
-        { appendSclRecord, finalizeRunRecord, emitRunEvent },
+        { appendSclRecord, finalizeRunRecord: finishRun, emitRunEvent },
       );
 
       await recordReplayCompletedIfNeeded({
@@ -2693,10 +2866,27 @@ export async function processRunPayload(
         reason: message,
       });
     }
+    } catch (failure) {
+      processingFailed = true;
+      throw failure;
+    } finally {
+      try {
+        await lease?.close();
+      } catch (closeError) {
+        workerLogger.error({ runId }, "run.worker.lease_reconciliation_required");
+        if (!processingFailed) throw closeError;
+      }
+    }
   }
 
-export async function startRunQueueWorker() {
-  return consume(processRunPayload);
+export async function startRunQueueWorker(ownsRuns: () => boolean) {
+  if (!ownsRuns?.()) throw new Error("RUN_WORKER_OWNERSHIP_REQUIRED");
+  resolveOwnedRunQueue(requireRedisUrl(process.env.REDIS_URL, "run-worker"));
+  return consume(async (payload, delivery) => {
+    if (!ownsRuns()) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+    assertRunIdentity(payload);
+    await processRunPayload(payload, undefined, delivery, ownsRuns);
+  });
 }
 
 async function emitScopedJobLifecycleEvent(params: {
@@ -3023,19 +3213,23 @@ function formatUnknownContent(payload: unknown): string | null {
  *
  * O IA_Gateway só produz jobs. Este worker consome e executa o ReAct completo.
  */
-export function startRunQueueBullMqWorker() {
+export function startRunQueueBullMqWorker(ownsRuns: () => boolean) {
+  if (!ownsRuns?.()) throw new Error("RUN_WORKER_OWNERSHIP_REQUIRED");
   const redisUrl = requireRedisUrl(process.env.REDIS_URL, "runWorker:startRunQueueBullMqWorker");
   const concurrency = Number(process.env.RUN_WORKER_CONCURRENCY || 5);
 
+  const target = resolveOwnedRunQueue(redisUrl);
   const worker = new Worker(
-    QueueName.RUNS,
-    async job => {
+    target.name,
+    async (job, lockToken) => {
       try {
-        const payload = job.data;
+        if (!ownsRuns()) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+        const payload: RunQueuePayload = job.data;
+        assertRunIdentity(payload);
 
         console.log("[EIAH_BUILDER runQueueWorker] Received job", payload.runId);
 
-        await processRunPayload(payload);
+        await processRunPayload(payload, undefined, captureRunDelivery(job, lockToken), ownsRuns);
 
         console.log("[EIAH_BUILDER runQueueWorker] Completed run:", payload.runId);
       } catch (err) {
@@ -3045,7 +3239,7 @@ export function startRunQueueBullMqWorker() {
     },
     {
       concurrency,
-      connection: { url: redisUrl }
+      connection: target.connection,
     }
   );
 

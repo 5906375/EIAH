@@ -76,6 +76,12 @@ export async function recordRunEvent(params: {
     },
   });
 
+  await notifyPersistedRunEvent(event);
+  return event;
+}
+
+// A transaction may persist a RunEvent before the transport can safely observe it.
+export async function notifyPersistedRunEvent(event: Prisma.RunEventGetPayload<{}>): Promise<void> {
   let publisher: Redis | null = null;
   try {
     publisher = await getRedisPublisherReady();
@@ -120,7 +126,6 @@ export async function recordRunEvent(params: {
     }
   }
 
-  return event;
 }
 
 export async function closeRunEventsTransport() {

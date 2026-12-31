@@ -1,23 +1,37 @@
 export const ADMIN_SCOPES = {
   actions: "actions.admin",
   tools: "tools.admin",
+  runsWrite: "runs.write",
+  runsExecute: "runs.execute",
+  runsApprove: "runs.approve",
 } as const;
 
 export type AdminScope = (typeof ADMIN_SCOPES)[keyof typeof ADMIN_SCOPES];
 
+export type RunMutationScope = (typeof ADMIN_SCOPES)["runsWrite" | "runsExecute" | "runsApprove"];
+
 export type AdminScopeDefinition = Readonly<{
-  scope: AdminScope;
   status: "ratified";
   layer: "identity-authorization";
   description: string;
   routes: readonly string[];
   approver: "Carlos Alberto Merlo";
-  ratifiedAt: "2026-07-28";
-  decisionRef: "AUTHZ-SCOPE-0/2026-07-28";
-}>;
+} & (
+  | { scope: Exclude<AdminScope, RunMutationScope>; ratifiedAt: "2026-07-28"; decisionRef: "AUTHZ-SCOPE-0/2026-07-28" }
+  | { scope: RunMutationScope; ratifiedAt: null; decisionRef: "AUTHZ-RUNS" }
+)>;
+
+// A matriz registra a decisão, sem certificar a data original. Nenhuma herança de scopes.
+const runDecision = {
+  status: "ratified",
+  layer: "identity-authorization",
+  approver: "Carlos Alberto Merlo",
+  ratifiedAt: null,
+  decisionRef: "AUTHZ-RUNS",
+} as const;
 
 /**
- * Canonical administrative scopes ratified in AUTHZ-SCOPE-0.
+ * AUTHZ-SCOPE-0 and docs/ops/authz-runs-scope-matrix.md.
  *
  * Catalog membership does not grant a scope to any token. Runtime enforcement
  * remains fail-closed and must resolve an explicit tenant/workspace policy.
@@ -52,6 +66,29 @@ export const ADMIN_SCOPE_CATALOG = [
     approver: "Carlos Alberto Merlo",
     ratifiedAt: "2026-07-28",
     decisionRef: "AUTHZ-SCOPE-0/2026-07-28",
+  },
+  {
+    ...runDecision,
+    scope: ADMIN_SCOPES.runsWrite,
+    description: "Record feedback without deciding recommendations.",
+    routes: ["POST /api/runs/:id/feedback"],
+  },
+  {
+    ...runDecision,
+    scope: ADMIN_SCOPES.runsExecute,
+    description: "Create or cancel a run, or record a conversation close without a business decision.",
+    routes: ["POST /api/runs", "POST /api/runs/:id/cancel", "POST /api/runs/:id/conversation/finalize"],
+  },
+  {
+    ...runDecision,
+    scope: ADMIN_SCOPES.runsApprove,
+    description: "Require an individually authorized human decision for this operation.",
+    routes: [
+      "POST /api/runs/:id/approve",
+      "POST /api/runs/:id/recommendations/adopt",
+      "POST /api/runs/:id/recommendations/reject",
+      "POST /api/runs/:id/replay",
+    ],
   },
 ] as const satisfies readonly AdminScopeDefinition[];
 

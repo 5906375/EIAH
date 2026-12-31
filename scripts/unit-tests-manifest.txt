@@ -317,3 +317,6 @@ apps/web/src/components/agents/launcherIdentityHistory.test.ts
 packages/providers/tests/openai-reasoning-effort.test.ts
 packages/providers/tests/openai-structured-outputs.test.ts
 packages/providers/tests/openai-transport-retries.test.ts
+apps/api/src/tests/runs.approval-store.test.ts
+apps/api/src/tests/runs.authz.test.ts
+apps/api/src/tests/runs.human-decision.test.ts

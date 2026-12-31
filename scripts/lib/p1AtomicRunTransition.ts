@@ -14,7 +14,7 @@ export type RunTransitionCommand = Readonly<{
 }>;
 export type RunTransitionResult = Readonly<{
   transition: RunTransition;
-  publishIntent: null | Readonly<{ intentId: string; commandId: string; destination: "runQueue"; payloadRef: string; state: "pending" }>;
+  publishIntent: null | Readonly<{ intentId: string; commandId: string; destination: "runQueue"; payloadRef: string; state: "pending" | "published" }>;
   replayed: boolean;
   historyVerification: "not_demonstrated";
   operationalEligibility: "blocked";
@@ -25,7 +25,7 @@ export type LockedRunTransaction = Readonly<{
   readByCommandId(commandId: string): Promise<RunTransitionResult | null>;
   updateRun(expected: RunState, next: RunState): Promise<void>;
   appendTransition(transition: RunTransition, commandId: string): Promise<void>;
-  insertPublishIntent(intent: NonNullable<RunTransitionResult["publishIntent"]>): Promise<void>;
+  insertPublishIntent(intent: NonNullable<RunTransitionResult["publishIntent"]> & { state: "pending" }): Promise<void>;
 }>;
 /** The future adapter must implement lock and all-or-nothing commit, including the outbox row. */
 export type RunTransitionStore = Readonly<{
