@@ -258,3 +258,42 @@ export function evaluateWorkerExecutionAuthority(params: {
 
 /** Job da fila com identificador estável por Run: publicações repetidas da mesma Run não criam jobs paralelos. */
 export const runQueueJobId = (runId: string) => `run-${runId}`;
+
+
+// ADR-002 §9. Delivery fields are comparison data, never an authorization.
+export function assertRunAssignmentBinding(
+  run: {agent:string; agentVersion?:string|null; assignmentId?:string|null},
+  payload: object, pilot: boolean
+): void {
+  const job = payload as Record<string,unknown>;
+  const owns = (key:string) => Object.prototype.hasOwnProperty.call(job,key);
+  const imob = (v:unknown) => typeof v==="string" && v.trim().toLowerCase()==="imob";
+  // Preserve unbound non-pilot deliveries only outside IMOB.
+  if (!pilot && !imob(run.agent) && !imob(job.agent) &&
+      !owns("p1IntentJobId") && !owns("p1AttemptRef") &&
+      !("agentVersion" in job) && !("assignmentId" in job)) return;
+  const valid=(v:unknown):v is string =>
+    typeof v==="string" && v.length>0 && v.trim()===v && !/[\x00-\x1f\x7f]/.test(v);
+  if (!owns("agentVersion") || !owns("assignmentId") ||
+      !valid(run.agentVersion) || !valid(run.assignmentId) ||
+      run.agentVersion!==job.agentVersion || run.assignmentId!==job.assignmentId ||
+      !valid(run.agent) || run.agent!==job.agent) {
+    throw new Error("RUN_ASSIGNMENT_BINDING_MISMATCH");
+  }
+}
+
+/** Only the persisted Run can supply delivery identity. */
+export function runDeliveryBinding(run: { agent: string; assignmentId?: string | null; agentVersion?: string | null }) {
+  if (run.agent.trim().toLowerCase() !== "imob") return {};
+  const binding = { agent: run.agent, assignmentId: run.assignmentId, agentVersion: run.agentVersion };
+  assertRunAssignmentBinding(run, binding, false);
+  return { assignmentId: run.assignmentId!, agentVersion: run.agentVersion! };
+}
+
+export function ingressApproval(metadata: unknown, registry: Record<string, { criticality?: string }>) {
+  const action = readRunAction(metadata);
+  const keys = action ? Object.keys(registry).filter(k => k.trim().toLowerCase() === action.toLowerCase()) : [];
+  const actionCriticality = keys.length === 1 ? registry[keys[0]!]!.criticality : undefined;
+  if (action && !["low","medium","high","critical"].includes(actionCriticality ?? "")) return null;
+  return resolveRunApprovalRequirement({ metadata, actionCriticality });
+}

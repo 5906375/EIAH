@@ -1195,7 +1195,7 @@ test("T31 marketplace.subscribe não é concedido por padrão a nenhum papel, co
   }
   const h = harness({}, authA);
   const scopes = h.load(resolve("packages/core/src/security/adminScopes.ts"));
-  assert.deepEqual(Object.values(scopes.ADMIN_SCOPES), ["actions.admin", "tools.admin"], "nenhum escopo administrativo foi ampliado");
+  assert.deepEqual(Object.values(scopes.ADMIN_SCOPES), ["actions.admin", "tools.admin", "runs.write", "runs.execute", "runs.approve"], "escopos de Runs não concedem assinatura do Marketplace");
   assert.equal(scopes.isAdminScope("marketplace.subscribe"), false);
   assert.ok(scopes.COMMERCIAL_AUTHORITY_SCOPE_CATALOG.every((entry: Row) => entry.defaultGrant === "none"));
   // o serviço de decisão só lê; o de designação não cria a primeira autoridade (bootstrap bloqueado) nem escreve fora do registro próprio

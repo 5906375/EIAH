@@ -1076,3 +1076,10 @@ export async function evaluateTenantBillingExecutionGuard(params: {
     cycle: usageSnapshot.cycle,
   };
 }
+
+// Pure calendar adapter. Require an explicit, supported account anchor.
+export function p1AccountCycle(at: Date, anchor: number) {
+  if (!Number.isFinite(at.getTime()) || !Number.isInteger(anchor) || anchor < 1 ||
+      normalizeAnchorDay(anchor) !== anchor) throw new Error("P1_CYCLE_INVALID");
+  return computeCycleWindow(at, anchor);
+}

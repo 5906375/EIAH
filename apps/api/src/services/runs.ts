@@ -260,7 +260,7 @@ export async function createRunRecord(params: {
   });
 }
 
-export async function finalizeRunRecord(params: {
+export type WorkerFinishInput = {
   prisma?: PrismaClient;
   runId: string;
   tenantId: string;
@@ -272,7 +272,9 @@ export async function finalizeRunRecord(params: {
   txId?: string | null;
   criticalHash?: string | null;
   sclTxId?: string | null;
-}) {
+};
+export async function finalizeRunRecord(params: WorkerFinishInput,
+  finish?: (input: WorkerFinishInput, data: Prisma.RunUpdateInput) => Promise<import("@repo/db").Run>) {
   const client = resolveClient(params.tenantId, params.workspaceId, params.prisma);
   const responseData = toJsonData(params.response);
 
@@ -292,6 +294,15 @@ export async function finalizeRunRecord(params: {
     workspaceId: params.workspaceId,
   });
 
+  if (finish) return finish(params, {
+      response: responseData,
+      costCents: derivedCostCents,
+      traceId: ensureTraceId(params.traceId),
+      errorCode: params.errorCode ?? null,
+      ...(params.txId !== undefined ? { txId: params.txId } : {}),
+      ...(params.criticalHash !== undefined ? { criticalHash: params.criticalHash } : {}),
+      ...(params.sclTxId !== undefined ? { sclTxId: params.sclTxId } : {}),
+  });
   return client.run.update({
     // tenantId/workspaceId incluídos explicitamente no where (achado desta
     // rodada, autorizado pontualmente): assertRunScope, acima, já garante

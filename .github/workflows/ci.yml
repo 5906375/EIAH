@@ -831,6 +831,9 @@ jobs:
 
       # Lista de arquivos versionada em scripts/unit-tests-manifest.txt (fonte
       # da verdade). Sem services: todos sao Grupo B (unit/mock puro, D14).
+      - name: SWARM-07 | 817 required cases and TypeScript
+        continue-on-error: false
+        run: python3 -I -B -u scripts/swarm07RequiredChecks.py
       - name: Run unit test suite (Grupo B, sem services)
         run: pnpm test:ci-unit-suite
 

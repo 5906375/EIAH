@@ -1,3 +1,4 @@
+import { randomUUID as randomRunOwnerId } from "node:crypto";
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
@@ -5,6 +6,7 @@ import { governedErrorHandler } from "./middlewares/governedErrorHandler";
 import { agentsRouter } from "./routes/agents";
 import { billingRouter } from "./routes/billing";
 import { defiRouter } from "./routes/defi";
+import { configureRunDecisionAuthority } from "./services/runDecisionAuthority";
 import { runsRouter } from "./routes/runs";
 import { uploadsRouter } from "./routes/uploads";
 import { opsRouter } from "./routes/ops";
@@ -134,6 +136,7 @@ app.use("/api/tools", toolsRouter);
 app.use("/api/actions", actionsRouter);
 app.use("/api", billingRouter);
 app.use("/api", whatsappRouter);
+configureRunDecisionAuthority(app);
 app.use("/api", runsRouter);
 app.use("/api", agentsRouter);
 app.use("/api", defiRouter);
@@ -236,7 +239,8 @@ if (process.env.NODE_ENV !== "test") {
   // Worker ownership lease — async, runs in background while HTTP server starts
   void (async () => {
     if (workerTopology.consumes.runs) {
-      const leaseOwnerId = `api-${process.pid}-${Date.now()}`;
+    let acceptRunJobs = false;
+    const leaseOwnerId = "api-" + randomRunOwnerId();
       const leaseRedis = new Redis(requireRedisUrl(process.env.REDIS_URL, "api:workerOwnershipLease"));
       let runWorkerInstance: ReturnType<typeof startRunQueueBullMqWorker> | null = null;
 
@@ -245,7 +249,8 @@ if (process.env.NODE_ENV !== "test") {
         queue: "runs",
         ownerId: leaseOwnerId,
         redis: leaseRedis,
-        onLeaseLost: () => {
+      onLeaseLost: () => {
+        acceptRunJobs = false;
           bootstrapLogger.error(
             { worker: "runQueue", ownerId: leaseOwnerId },
             "worker.ownership_lease_lost — closing worker fail-closed"
@@ -279,7 +284,15 @@ if (process.env.NODE_ENV !== "test") {
         ownerId: leaseOwnerId,
         acquiredAt: new Date().toISOString(),
       });
-      runWorkerInstance = startRunQueueBullMqWorker();
+    acceptRunJobs = true;
+    try {
+      runWorkerInstance = startRunQueueBullMqWorker(() => acceptRunJobs && !shutdownCoordinator.isShuttingDown());
+    } catch (error) {
+      acceptRunJobs = false;
+      setWorkerOwnershipState("runs", { owned: false, ownerId: null, acquiredAt: null });
+      try { await lease.release(); } finally { await leaseRedis.quit().catch(() => undefined); }
+      throw error;
+    }
       bootstrapLogger.info(
         {
           worker: "runQueue",
@@ -297,11 +310,13 @@ if (process.env.NODE_ENV !== "test") {
         phase: "consumers",
         run: async () => {
           try {
-            await runWorkerInstance?.close();
+          acceptRunJobs = false;
+          await runWorkerInstance?.close();
+          await lease.release();
           } finally {
             bootstrapLogger.info({ worker: "runQueue", ownerId: leaseOwnerId }, "api.worker_shutdown — releasing ownership lease");
             setWorkerOwnershipState("runs", { owned: false, ownerId: null, acquiredAt: null });
-            await lease.release();
+          lease.stop();
             await leaseRedis.quit().catch(() => undefined);
           }
         },

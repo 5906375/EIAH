@@ -1,3 +1,5 @@
+import { buildShadowPromotionAuditEvent } from "../types/shadowPromotionAuditEvent";
+import { emitRunEvent } from "./runEventEmitter";
 import crypto from "node:crypto";
 import { prismaGlobal } from "@repo/db";
 import { recordGuardrailAudit } from "@eiah/core/services/guardrailLedgerStore";
@@ -415,6 +417,50 @@ export async function updateShadowExecutionApprovalByRunId(params: {
     });
   }
   return updated;
+}
+
+// Preserve the historical promotion event only after the queue acknowledged the signed Run.
+export async function acknowledgeShadowPromotion(params: {
+  tenantId: string; workspaceId: string; runId: string; shadowExecutionId: string; userId: string;
+}) {
+  const current = await loadShadowExecutionSnapshot(params);
+  if (!current || current.promotion.productionRunId !== params.runId || current.approvalStatus !== "approved")
+    throw new Error("SHADOW_PROMOTION_STALE");
+  const { tenantId, workspaceId, runId, shadowExecutionId, userId } = params;
+  const target = "workspace_production";
+  const audit = buildShadowPromotionAuditEvent({
+    auditType: "shadow_promotion", action: "promotion_completed", shadowExecutionId,
+    tenantId, workspaceId, agentId: current.agentId, sourceStage: "approval", target,
+    approvalStatus: "approved", productionRunId: runId, reasonCode: null,
+    summary: `Shadow execution promoted to production as run ${runId}.`,
+    occurredAt: new Date().toISOString(), metadata: { promotedByUserId: userId },
+  });
+  await recordGuardrailAudit({
+    prisma: prismaGlobal, tenantId, workspaceId, runId, eventType: "shadow.promotion.promotion_completed",
+    severity: "info", message: audit.summary, metadata: { shadowPromotionAuditEvent: audit },
+  });
+  await promoteShadowExecution({
+    tenantId, workspaceId, shadowExecutionId, productionRunId: runId, promotedByUserId: userId,
+    auditRefId: `${shadowExecutionId}:promotion_completed:${runId}`,
+  });
+  await emitRunEvent({ tenantId, workspaceId, runId, userId, type: "run.shadow.promoted",
+    payload: { shadowExecutionId, sourceStage: "approval", target } });
+}
+
+export async function stageShadowPromotion(params: {
+  tenantId: string; workspaceId: string; runId: string; shadowExecutionId: string;
+}) {
+  const current = await loadShadowExecutionSnapshot(params);
+  if (!current || current.approvalStatus === "pending" || current.approvalStatus === "rejected")
+    throw new Error("SHADOW_NOT_PROMOTABLE");
+  const staged = buildShadowExecutionContract({
+    ...current, currentStage: "approval", approvalStatus: "pending",
+    evidenceRefs: [...current.evidenceRefs, { source: "run", refId: params.runId, label: "promotion_requested" }],
+    promotion: { ...current.promotion, productionRunId: params.runId, promotedByUserId: null, promotedAt: null },
+  });
+  await persistShadowExecutionSnapshot(staged);
+  await persistRunShadowLink(params);
+  return staged;
 }
 
 export async function promoteShadowExecution(params: {

@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { publishRun } from "@eiah/core";
+import { buildRunExecutionBinding, ingressApproval, runDeliveryBinding } from "../services/runExecutionAuthority";
+import { getRegisteredActionDefinitions, publishRun } from "@eiah/core";
 import { TenantPolicyStore } from "@eiah/core/policy/TenantPolicyStore";
 import { readEvaluationGrantGate } from "../services/products/verticalEvaluation";
 import { filterActionsByEvaluationGate, productForAction } from "../services/products/verticalEvaluationContract";
@@ -577,6 +578,17 @@ agentsRouter.post("/agents/execute", async (req, res) => {
       reasonCode: null,
     },
   });
+  delete metadataBase.executionAuthority;
+  const requirement = ingressApproval(metadataBase, getRegisteredActionDefinitions());
+  if (!requirement) return res.status(400).json({ ok: false, error: { code: "RUN_ACTION_REGISTRY_UNRESOLVED" } });
+  if (requirement.required) {
+    metadataBase.executionAuthority = {
+      ...requirement, bindingFingerprint: buildRunExecutionBinding({
+        tenantId: request.authContext.tenantId, workspaceId: request.authContext.workspaceId,
+        agent, prompt, metadata: metadataBase,
+      }),
+    };
+  }
   const requestPayloadBase = { prompt, metadata: metadataBase };
 
   let run;
@@ -587,7 +599,8 @@ agentsRouter.post("/agents/execute", async (req, res) => {
       workspaceId: request.authContext.workspaceId,
       userId: request.authContext.userId,
       agent,
-      status: "pending",
+      status: requirement.required ? "awaiting_approval" : "pending",
+      approvalStatus: requirement.required ? "pending" : "not_required",
       request: requestPayloadBase,
       traceId: null,
       finishedAt: null,
@@ -659,7 +672,9 @@ agentsRouter.post("/agents/execute", async (req, res) => {
     },
   });
 
+  if (!requirement.required) {
   await publishRun({
+    ...runDeliveryBinding(run),
     runId: run.id,
     tenantId: request.authContext.tenantId,
     workspaceId: request.authContext.workspaceId,
@@ -683,12 +698,14 @@ agentsRouter.post("/agents/execute", async (req, res) => {
       parentRunId,
     },
   });
+  }
 
   return res.status(202).json({
     ok: true,
+    queued: !requirement.required,
     data: {
       runId: run.id,
-      status: "pending",
+      status: run.status,
       action: actionName,
       version: contract.version,
       parentRunId,

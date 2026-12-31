@@ -206,6 +206,9 @@ export async function chargeRunFromBreakdown(params: {
   prisma?: PrismaClient;
 }) {
   const client = resolveClient(params.tenantId, params.workspaceId, params.prisma);
+  if (await client.runStateTransition.findFirst({
+    where:{runId:params.runId,tenantId:params.tenantId,workspaceId:params.workspaceId},select:{id:true}
+  })) throw new Error("RUN_P1_TRANSACTIONAL_DEBIT_REQUIRED");
   const run = await client.run.findUnique({
     where: { id: params.runId },
     select: {
@@ -366,6 +369,9 @@ export async function chargeRun(params: {
   prisma?: PrismaClient;
 }) {
   const client = resolveClient(params.tenantId, params.workspaceId, params.prisma);
+  if (await client.runStateTransition.findFirst({
+    where:{runId:params.runId,tenantId:params.tenantId,workspaceId:params.workspaceId},select:{id:true}
+  })) throw new Error("RUN_P1_TRANSACTIONAL_DEBIT_REQUIRED");
   const run = await client.run.findUnique({
     where: { id: params.runId },
     select: {

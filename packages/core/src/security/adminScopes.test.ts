@@ -23,10 +23,14 @@ const documentation = readFileSync(
 test("keeps the ratified administrative scope names canonical and unique", () => {
   const scopes = Object.values(ADMIN_SCOPES);
 
-  assert.deepEqual(scopes, ["actions.admin", "tools.admin"]);
+  assert.deepEqual(scopes, ["actions.admin", "tools.admin", "runs.write", "runs.execute", "runs.approve"]);
   assert.equal(new Set(scopes).size, scopes.length);
   assert.equal(isAdminScope("actions.admin"), true);
   assert.equal(isAdminScope("tools.admin"), true);
+  for (const scope of ["runs.write", "runs.execute", "runs.approve"]) {
+    assert.equal(isAdminScope(scope), true);
+  }
+  assert.equal(isAdminScope("runs:write"), false);
   assert.equal(isAdminScope("governance:calibrate"), false);
 });
 
@@ -34,8 +38,9 @@ test("requires ratification metadata on every administrative scope", () => {
   for (const definition of ADMIN_SCOPE_CATALOG) {
     assert.equal(definition.status, "ratified");
     assert.equal(definition.approver, "Carlos Alberto Merlo");
-    assert.equal(definition.ratifiedAt, "2026-07-28");
-    assert.equal(definition.decisionRef, "AUTHZ-SCOPE-0/2026-07-28");
+    const runs = definition.scope.startsWith("runs.");
+    assert.equal(definition.ratifiedAt, runs ? null : "2026-07-28");
+    assert.equal(definition.decisionRef, runs ? "AUTHZ-RUNS" : "AUTHZ-SCOPE-0/2026-07-28");
     assert.ok(definition.routes.length > 0);
   }
 });
@@ -62,7 +67,7 @@ test("adopts marketplace.subscribe as a distinct commercial scope with no defaul
   assert.equal(isCommercialAuthorityScope("marketplace.subscribe"), true);
   assert.equal(isAdminScope("marketplace.subscribe"), false);
   assert.equal(isCommercialAuthorityScope("actions.admin"), false);
-  assert.deepEqual(Object.values(ADMIN_SCOPES), ["actions.admin", "tools.admin"]);
+  assert.deepEqual(Object.values(ADMIN_SCOPES), ["actions.admin", "tools.admin", "runs.write", "runs.execute", "runs.approve"]);
 
   for (const definition of COMMERCIAL_AUTHORITY_SCOPE_CATALOG) {
     assert.equal(definition.status, "adopted_pending_formal_ratification");
@@ -81,7 +86,7 @@ test("adopts marketplace.subscribe as a distinct commercial scope with no defaul
 });
 
 test("reserves every canonical scope name against Marketplace item names", () => {
-  for (const name of ["actions.admin", "tools.admin", "marketplace.subscribe", "  Marketplace.Subscribe  ", "ACTIONS.ADMIN"]) {
+  for (const name of ["actions.admin", "tools.admin", "runs.write", "runs.execute", "runs.approve", " RUNS.APPROVE ", "marketplace.subscribe", "  Marketplace.Subscribe  ", "ACTIONS.ADMIN"]) {
     assert.equal(isReservedAuthorityScopeName(name), true, name);
   }
   for (const name of ["mkt", "marketplace", "marketplace.subscribe.extra", "", "   ", null, undefined, 42]) {

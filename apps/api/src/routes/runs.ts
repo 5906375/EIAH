@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createGovernedRouter } from "../middlewares/asyncHandler";
 import { enforceTenant, TenantAwareRequest } from "../middlewares/enforceTenant";
 import { getAgentProfile, resolveAgentId } from "../services/agents";
-import { publishRun } from "@eiah/core";
+import { ADMIN_SCOPES, getRegisteredActionDefinitions, publishRun } from "@eiah/core";
 import { evaluateTrustScore, trustScoreAllowsExecution } from "../services/trustScore";
 import { evaluateIntent } from "../services/intentValidator";
 import { createGuardrailLedgerStore } from "../services/guardrailLedgerStore";
@@ -18,17 +18,20 @@ import {
 import { createRunRecord, getRun, listRunsWithArchiveMetadata } from "../services/runs";
 import { getRunArchiveMetadataMap } from "../services/runArchiveService";
 import { getAgentRecommendationState, saveAgentRecommendationState } from "../services/recommendations";
-import { listRunEvents } from "../services/runEvents";
+import { notifyPersistedRunEvent, listRunEvents } from "../services/runEvents";
 import { emitRunEvent } from "../services/runEventEmitter";
 import { subscribeToRunEventStream } from "../services/runEventStream";
 import { buildRunEvidenceBundle } from "../services/evidenceBundle";
+import { buildRunExecutionBinding, ingressApproval, runDeliveryBinding } from "../services/runExecutionAuthority";
+import { requireRunDecision, hasCurrentRunDecision, takeRunDecision } from "../middlewares/requireRunDecision";
+import { approveRun, WORKFLOW_HTTP_STATUS } from "../services/runApprovalWorkflow";
+import { createRunApprovalStore, RunApprovalRefusal } from "../services/runApprovalStore";
 import { requireScope } from "../middlewares/requireScope";
 import { evaluateTenantBillingExecutionGuard } from "../services/tenantBilling";
 import { WorkspaceAgentAssignmentError } from "../services/workspaceAgentAssignments";
 import { inferApprovalStatusFromMetadata, isSimulateMode } from "../services/runApprovalPolicy";
 import {
   createShadowExecutionSnapshot,
-  updateShadowExecutionApprovalByRunId,
 } from "../services/shadowExecutionStore";
 import {
   projectRunGovernanceForRead,
@@ -92,11 +95,11 @@ export async function executePersistedRunReplay(params: {
   });
 
   await params.emitRequested();
+  await params.markPending();
   await params.publish({
     prompt: typeof requestRoot.prompt === "string" ? requestRoot.prompt : "",
     metadata: sanitizedReplayMetadata,
   });
-  await params.markPending();
   await params.emitEnqueued();
 
   return sanitizedReplayMetadata;
@@ -482,7 +485,7 @@ function updateRecommendationInResponse(params: {
   return { updated: true, response: updatedResponse, matched };
 }
 
-runsRouter.post("/runs", async (req, res) => {
+runsRouter.post("/runs", requireScope(ADMIN_SCOPES.runsExecute), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({
@@ -504,7 +507,12 @@ runsRouter.post("/runs", async (req, res) => {
   }
 
   const { agent: rawAgent, prompt, metadata } = parse.data;
-  let resolvedMetadata = metadata;
+  // Server-owned. Never persist a client assertion as the approval record.
+  let resolvedMetadata = metadata ? { ...metadata } : undefined;
+  if (resolvedMetadata) {
+    delete resolvedMetadata.executionAuthority;
+    delete resolvedMetadata.replayId;
+  }
   const agent = resolveAgentId(rawAgent);
   const delegationPolicy = (req as TenantAwareRequest).delegationPolicy;
 
@@ -735,6 +743,25 @@ runsRouter.post("/runs", async (req, res) => {
     costGuardEvaluated: true,
   });
 
+  const requirement = ingressApproval(resolvedMetadata, getRegisteredActionDefinitions());
+  if (!requirement) return res.status(400).json({ ok: false, error: { code: "RUN_ACTION_REGISTRY_UNRESOLVED" } });
+  const needsApproval = requirement.required || inferApprovalStatusFromMetadata(resolvedMetadata) === "pending";
+  if (needsApproval) {
+    if (!requirement.required) {
+      return res.status(409).json({ ok: false, error: { code: "RUN_APPROVAL_POLICY_CONFLICT" } });
+    }
+    const bindingFingerprint = buildRunExecutionBinding({
+      tenantId: authContext.tenantId, workspaceId: authContext.workspaceId, agent, prompt, metadata: resolvedMetadata,
+    });
+    resolvedMetadata = {
+      ...resolvedMetadata,
+      executionAuthority: {
+        level: requirement.level, reasons: requirement.reasons,
+        policyVersion: requirement.policyVersion, bindingFingerprint,
+      },
+    };
+  }
+
   let run;
   try {
     run = await createRunRecord({
@@ -743,11 +770,11 @@ runsRouter.post("/runs", async (req, res) => {
       workspaceId: authContext.workspaceId,
       userId: authContext.userId,
       agent,
-      status: "pending",
+      status: needsApproval ? "awaiting_approval" : "pending",
       request: { prompt, metadata: resolvedMetadata },
       traceId: null,
       finishedAt: null,
-      approvalStatus: inferApprovalStatusFromMetadata(resolvedMetadata),
+      approvalStatus: needsApproval ? "pending" : "not_required",
       requireCanonicalImobAction: shouldRequireCanonicalImobAction,
     });
   } catch (error) {
@@ -800,16 +827,16 @@ runsRouter.post("/runs", async (req, res) => {
       agentId: agent,
       inputRef: run.id,
       runId: run.id,
-      approvalStatus: inferApprovalStatusFromMetadata(resolvedMetadata),
+      approvalStatus: needsApproval ? "pending" : "not_required",
       preview: {
-        summary: "Run enfileirado a partir de fluxo de simulação.",
+        summary: needsApproval ? "Simulação aguardando aprovação." : "Run enfileirado a partir de fluxo de simulação.",
         estimatedCostCents: 0,
         currency: "BRL",
         warnings: shouldWarnWithoutBlock
           ? [billingGuard.reasons[0]?.message ?? "Run em modo shadow com alerta."]
           : [],
         nextActions:
-          inferApprovalStatusFromMetadata(resolvedMetadata) === "pending"
+          needsApproval
             ? ["Aguardar ou registrar aprovação antes da promoção para produção."]
             : ["Revisar preview e decidir promoção para produção."],
       },
@@ -837,6 +864,14 @@ runsRouter.post("/runs", async (req, res) => {
         cycleStart: billingGuard.cycle.cycleStart.toISOString(),
         cycleEnd: billingGuard.cycle.cycleEnd.toISOString(),
       },
+    });
+  }
+
+  // No intent mutation or queue publication for a decision still outstanding.
+  if (needsApproval) {
+    return res.status(202).json({
+      ok: true, data: serializeRun(run), queued: false,
+      ...(shadowExecution ? { shadowExecutionId: shadowExecution.shadowExecutionId } : {}),
     });
   }
 
@@ -902,6 +937,7 @@ runsRouter.post("/runs", async (req, res) => {
     });
 
     await publishRun({
+      ...runDeliveryBinding(run),
       runId: run.id,
       tenantId: authContext.tenantId,
       workspaceId: authContext.workspaceId,
@@ -963,86 +999,54 @@ runsRouter.post("/runs", async (req, res) => {
   }
 });
 
-runsRouter.post("/runs/:id/approve", async (req, res) => {
+runsRouter.post("/runs/:id/approve", requireScope(ADMIN_SCOPES.runsApprove), requireRunDecision("approve"), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
   }
 
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const parentRunId = typeof body.parentRunId === "string" ? body.parentRunId : null;
-
-  const existing = await getRun({
-    prisma,
-    id: req.params.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-  });
-
-  if (!existing) {
-    return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "run" } });
+  const proof = takeRunDecision(req);
+  if (!proof || !authContext.userId) {
+    return res.status(403).json({ ok: false, error: { code: "RUN_HUMAN_DECISION_DENIED" } });
   }
-
-  const approvalPayload = {
-    approvedBy: authContext.userId ?? null,
-    approvedAt: new Date().toISOString(),
-    agent: existing.agent,
-    parentRunId,
-  };
-
-  await (prisma as any).run.update({
-    where: { id: existing.id },
-    data: {
-      approvalStatus: "approved",
-      approvedBy: authContext.userId ?? null,
-      approvedAt: new Date(approvalPayload.approvedAt),
-    },
+  const { tenantId, workspaceId, userId } = authContext;
+  const runId = req.params.id;
+  const parent = (req.body ?? {}).parentRunId;
+  if (parent != null && typeof parent !== "string") {
+    return res.status(400).json({ ok: false, error: { code: "INVALID_PARENT_RUN" } });
+  }
+  const parentRunId = parent || null;
+  const store = createRunApprovalStore(prisma, {
+    tenantId, workspaceId, userId, runId, parentRunId, ...proof,
+  }, createGovernanceLedgerHash);
+  const result = await approveRun(store, {
+    runId, actor: { tenantId, workspaceId, userId }, parentRunId, now: new Date(),
+  }).catch((error: unknown) => {
+    if (!(error instanceof RunApprovalRefusal)) throw error;
+    return error;
   });
-
-  const approvalIdempotencyKey = `run.approved:${existing.id}:${Date.now()}`;
-  const approvalLedgerHash = await recordGovernanceLedger({
-    prisma,
-    tenantId: authContext.tenantId,
-    runId: existing.id,
-    actionType: "run.approved",
-    idempotencyKey: approvalIdempotencyKey,
+  if (result instanceof RunApprovalRefusal) {
+    return res.status(result.status).json({ ok: false, error: { code: result.code }, committed: result.committed });
+  }
+  if (!result.ok) {
+    return res.status(WORKFLOW_HTTP_STATUS[result.code]).json({
+      ok: false, error: { code: result.code }, committed: result.committed,
+    });
+  }
+  const event = await prisma.runEvent.findFirst({
+    where: { id: result.value.eventId, tenantId, workspaceId, runId, type: "run.approved" },
   });
-
-  const event = await emitRunEvent({
-    prisma,
-    runId: existing.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: "run.approved",
-    payload: approvalPayload,
-    criticalHash: approvalLedgerHash ?? undefined,
+  if (!event) {
+    return res.status(409).json({
+      ok: false, committed: true, error: { code: "RUN_APPROVAL_RECORDS_INCOMPLETE" },
+    });
+  }
+  return res.status(200).json({
+    ok: true, event: serializeRunEvent(event), transition: result.value.transition, queued: true,
   });
-
-  const ledger = createGuardrailLedgerStore(authContext.tenantId, authContext.workspaceId, prisma);
-  await ledger.register(
-    JSON.stringify({
-      tenantId: authContext.tenantId,
-      actionType: "run.approved",
-      runId: existing.id,
-      parentRunId,
-      idempotencyKey: event.id,
-    }),
-    0
-  );
-
-  await updateShadowExecutionApprovalByRunId({
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    runId: existing.id,
-    approvedByUserId: authContext.userId ?? null,
-    productionRunId: existing.id,
-  });
-
-  return res.status(200).json({ ok: true, event: serializeRunEvent(event) });
 });
 
-runsRouter.post("/runs/:id/cancel", async (req, res) => {
+runsRouter.post("/runs/:id/cancel", requireScope(ADMIN_SCOPES.runsExecute), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1120,7 +1124,7 @@ runsRouter.post("/runs/:id/cancel", async (req, res) => {
   });
 });
 
-runsRouter.post("/runs/:id/recommendations/adopt", async (req, res) => {
+runsRouter.post("/runs/:id/recommendations/adopt", requireScope(ADMIN_SCOPES.runsApprove), requireRunDecision("adopt"), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1144,6 +1148,9 @@ runsRouter.post("/runs/:id/recommendations/adopt", async (req, res) => {
   if (!existing) {
     return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "run" } });
   }
+  if (!hasCurrentRunDecision(req, existing.updatedAt)) {
+    return res.status(409).json({ ok: false, error: { code: "RUN_DECISION_STALE" } });
+  }
 
   const adopted = parse.data.adopted ?? true;
   const key = parse.data.key?.trim() ?? null;
@@ -1164,6 +1171,7 @@ runsRouter.post("/runs/:id/recommendations/adopt", async (req, res) => {
         id: existing.id,
         tenantId: authContext.tenantId,
         workspaceId: authContext.workspaceId,
+        updatedAt: existing.updatedAt,
       },
       data: { response: responseUpdate.response as never },
     });
@@ -1255,7 +1263,7 @@ runsRouter.post("/runs/:id/recommendations/adopt", async (req, res) => {
   });
 });
 
-runsRouter.post("/runs/:id/recommendations/reject", async (req, res) => {
+runsRouter.post("/runs/:id/recommendations/reject", requireScope(ADMIN_SCOPES.runsApprove), requireRunDecision("reject"), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1279,6 +1287,9 @@ runsRouter.post("/runs/:id/recommendations/reject", async (req, res) => {
   if (!existing) {
     return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "run" } });
   }
+  if (!hasCurrentRunDecision(req, existing.updatedAt)) {
+    return res.status(409).json({ ok: false, error: { code: "RUN_DECISION_STALE" } });
+  }
 
   const key = parse.data.key?.trim() ?? null;
   const tatica = parse.data.tatica?.trim() ?? null;
@@ -1301,6 +1312,7 @@ runsRouter.post("/runs/:id/recommendations/reject", async (req, res) => {
         id: existing.id,
         tenantId: authContext.tenantId,
         workspaceId: authContext.workspaceId,
+        updatedAt: existing.updatedAt,
       },
       data: { response: responseUpdate.response as never },
     });
@@ -1393,7 +1405,7 @@ runsRouter.post("/runs/:id/recommendations/reject", async (req, res) => {
   });
 });
 
-runsRouter.post("/runs/:id/feedback", async (req, res) => {
+runsRouter.post("/runs/:id/feedback", requireScope(ADMIN_SCOPES.runsWrite), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1418,59 +1430,7 @@ runsRouter.post("/runs/:id/feedback", async (req, res) => {
   const rating = parse.data.rating;
   const tags = parse.data.tags ?? [];
   const actionType = "run.feedback.submitted";
-  const nowIso = new Date().toISOString();
-
-  const responseText = typeof existing.response === "string" ? existing.response : JSON.stringify(existing.response ?? "");
-  let parsed: any = null;
-  try {
-    parsed = JSON.parse(responseText);
-  } catch {
-    parsed = null;
-  }
-
-  const recommendations = Array.isArray(parsed?.recomendacoes) ? parsed.recomendacoes : [];
-
-  const existingState = await getAgentRecommendationState({
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    agentId: existing.agent,
-  });
-  const state = existingState?.state ?? { recommendations: {}, version: 1 };
-
-  recommendations.forEach((item: Record<string, unknown>) => {
-    const recKey = normalizeRecommendationKey(String(item.key ?? item.tatica ?? "recomendacao"));
-    const current = state.recommendations[recKey] ?? {
-      adopted: false,
-      accepts: 0,
-      rejects: 0,
-      lastAcceptedAt: null,
-      lastRejectedAt: null,
-      lastSuggestedAt: null,
-      score: typeof item.score === "number" ? item.score : 0.5,
-      status: "PENDENTE",
-    };
-
-    if (rating >= 4) {
-      current.accepts += 1;
-      current.lastAcceptedAt = nowIso;
-    } else if (rating <= 2) {
-      current.rejects += 1;
-      current.lastRejectedAt = nowIso;
-      current.status = "REJEITADO";
-    }
-
-    state.recommendations[recKey] = current;
-  });
-
-  state.version = typeof state.version === "number" ? state.version : 1;
-  await saveAgentRecommendationState({
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    agentId: existing.agent,
-    state,
-    lastRunId: existing.id,
-  });
-
+  // A nota é evidência de feedback. Somente adopt/reject decidem a recomendação.
   const feedbackIdempotencyKey = `${actionType}:${existing.id}:${Date.now()}`;
   const feedbackLedgerHash = await recordGovernanceLedger({
     prisma,
@@ -1480,16 +1440,43 @@ runsRouter.post("/runs/:id/feedback", async (req, res) => {
     idempotencyKey: feedbackIdempotencyKey,
   });
 
-  const event = await emitRunEvent({
-    prisma,
-    runId: existing.id,
-    tenantId: authContext.tenantId,
-    workspaceId: authContext.workspaceId,
-    userId: authContext.userId,
-    type: actionType,
-    payload: { rating, tags },
-    criticalHash: feedbackLedgerHash ?? undefined,
-  });
+  const { tenantId, workspaceId, userId } = authContext;
+  let response: unknown = existing.response;
+  if (typeof response === "string") {
+    try { response = JSON.parse(response); } catch { response = null; }
+  }
+  const items = isPlainObject(response) && Array.isArray(response.recomendacoes) ? response.recomendacoes : [];
+  const event = await prisma.$transaction(async tx => {
+    const row = await tx.runEvent.create({ data: {
+      tenantId, workspaceId, userId, runId: existing.id, type: actionType,
+      payload: { rating, tags }, criticalHash: feedbackLedgerHash ?? null,
+    } });
+    if (items.length && (rating >= 4 || rating <= 2)) {
+      const scope = { tenantId, workspaceId, agent: existing.agent };
+      const where = { tenantId_workspaceId_agent: scope };
+      const record = await tx.agentRecommendationState.findUnique({ where });
+      const state = record ? record.state as import("../services/recommendations").StoredRecommendationState
+        : { recommendations: {}, version: 1 } as import("../services/recommendations").StoredRecommendationState;
+      for (const item of items) {
+        if (!isPlainObject(item)) continue;
+        const key = normalizeRecommendationKey(String(item.key ?? item.tatica ?? "recomendacao"));
+        if (Object.prototype.hasOwnProperty.call(Object.prototype, key)) continue;
+        const current = state.recommendations[key] ??= {
+          adopted: false, accepts: 0, rejects: 0, lastAcceptedAt: null, lastRejectedAt: null,
+          lastSuggestedAt: null, score: typeof item.score === "number" ? item.score : 0.5, status: "PENDENTE",
+        };
+        if (rating >= 4) {
+          current.accepts++; current.lastAcceptedAt = row.createdAt.toISOString();
+        } else {
+          current.rejects++; current.lastRejectedAt = row.createdAt.toISOString();
+        }
+      }
+      const data = { state: state as import("@repo/db").Prisma.InputJsonValue, lastRunId: existing.id };
+      await tx.agentRecommendationState.upsert({ where, create: { ...scope, ...data }, update: data });
+    }
+    return row;
+  }, { isolationLevel: "Serializable" });
+  await notifyPersistedRunEvent(event);
 
   return res.status(200).json({ ok: true, event: serializeRunEvent(event) });
 });
@@ -1574,7 +1561,7 @@ runsRouter.get("/runs/:id/bundle", requireScope("reports.view"), async (req, res
   });
 });
 
-runsRouter.post("/runs/:id/conversation/finalize", async (req, res) => {
+runsRouter.post("/runs/:id/conversation/finalize", requireScope(ADMIN_SCOPES.runsExecute), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1625,7 +1612,7 @@ runsRouter.post("/runs/:id/conversation/finalize", async (req, res) => {
 });
 
 
-runsRouter.post("/runs/:id/replay", async (req, res) => {
+runsRouter.post("/runs/:id/replay", requireScope(ADMIN_SCOPES.runsApprove), requireRunDecision("replay"), async (req, res) => {
   const { authContext, prisma } = req as TenantAwareRequest;
   if (!authContext || !prisma) {
     return res.status(500).json({ ok: false, error: { code: "AUTH_CONTEXT_MISSING" } });
@@ -1641,7 +1628,20 @@ runsRouter.post("/runs/:id/replay", async (req, res) => {
   if (!existing) {
     return res.status(404).json({ ok: false, error: { code: "NOT_FOUND", message: "run" } });
   }
+  if (!hasCurrentRunDecision(req, existing.updatedAt)) {
+    return res.status(409).json({ ok: false, error: { code: "RUN_DECISION_STALE" } });
+  }
 
+  if (!["success","error"].includes(existing.status) || existing.approvalStatus !== "not_required" ||
+      !isPlainObject(existing.request) || await prisma.runStateTransition.findFirst({ where: { runId: existing.id }, select: { runId: true } })) {
+    return res.status(409).json({ ok: false, error: { code: "RUN_REPLAY_INELIGIBLE" } });
+  }
+  const replayId = crypto.randomUUID();
+  const previousRequest = existing.request;
+  const where = { id: existing.id, tenantId: existing.tenantId, workspaceId: existing.workspaceId };
+  const revision = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
+  let claimed = false;
+  let acknowledged = false;
   try {
     await executePersistedRunReplay({
       run: existing,
@@ -1655,23 +1655,23 @@ runsRouter.post("/runs/:id/replay", async (req, res) => {
         type: "run.replay.requested",
         payload: { agent: existing.agent },
       }),
-      publish: ({ prompt, metadata }) => publishRun({
-        runId: existing.id,
-        tenantId: authContext.tenantId,
-        workspaceId: authContext.workspaceId,
-        userId: authContext.userId,
-        agent: existing.agent,
-        prompt,
-        metadata,
-      }),
-      markPending: () => prisma.run.update({
-        where: {
-          id: existing.id,
-          tenantId: authContext.tenantId,
-          workspaceId: authContext.workspaceId,
-        },
-        data: { status: "pending", updatedAt: new Date() },
-      }),
+      markPending: async () => {
+        const result = await prisma.run.updateMany({
+          where: { ...where, status: existing.status, updatedAt: existing.updatedAt, approvalStatus: "not_required" },
+          data: { status: "pending", finishedAt: null, errorCode: null, updatedAt: revision,
+            request: { ...previousRequest, replayId } as never },
+        });
+        if (result.count !== 1) throw new Error("RUN_REPLAY_STALE");
+        claimed = true;
+      },
+      publish: async ({ prompt, metadata }) => {
+        await publishRun({
+          ...runDeliveryBinding(existing), runId: existing.id, tenantId: existing.tenantId,
+          workspaceId: existing.workspaceId, userId: existing.userId ?? undefined,
+          agent: existing.agent, prompt, metadata, ...{ replayRevision: replayId },
+        }, { jobId: "replay-" + replayId, attempts: 1 });
+        acknowledged = true;
+      },
       emitEnqueued: () => emitRunEvent({
         prisma,
         runId: existing.id,
@@ -1683,6 +1683,21 @@ runsRouter.post("/runs/:id/replay", async (req, res) => {
       }),
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "RUN_REPLAY_STALE") {
+      return res.status(409).json({ ok: false, error: { code: "RUN_REPLAY_STALE" } });
+    }
+    if (claimed && !acknowledged) {
+      // A lost queue acknowledgement is ambiguous. Never rewind a worker that acquired the lease.
+      await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM runs WHERE id = ${existing.id} FOR UPDATE`;
+        if (await tx.runExecutionLock.findFirst({ where: { runId: existing.id } })) return;
+        await tx.run.updateMany({
+          where: { ...where, status: "pending", updatedAt: revision },
+          data: { status: existing.status, finishedAt: existing.finishedAt, errorCode: existing.errorCode,
+            request: previousRequest as never, updatedAt: new Date(revision.getTime() + 1) },
+        });
+      });
+    }
     if (error instanceof RunActionValidationError) {
       return res.status(400).json({
         ok: false,
@@ -1697,5 +1712,5 @@ runsRouter.post("/runs/:id/replay", async (req, res) => {
     throw error;
   }
 
-  return res.json({ ok: true, data: serializeRun({ ...existing, status: "pending" }), replayed: true });
+  return res.json({ ok: true, data: serializeRun({ ...existing, status: "pending", updatedAt: revision, finishedAt: null, errorCode: null }), replayed: true });
 });

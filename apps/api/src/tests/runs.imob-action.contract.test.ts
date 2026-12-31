@@ -1,4 +1,5 @@
 import "./support/testInfraEnv";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import supertest from "supertest";
@@ -28,7 +29,12 @@ const workspaceId = `workspace-runs-imob-action-${suffix}`;
 const userId = `user-runs-imob-action-${suffix}`;
 const apiToken = `tok-runs-imob-action-${suffix}`;
 
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+const audience = "ci-runs-" + suffix;
+const tokenId = "id-" + suffix;
 before(async () => {
+  process.env.EIAH_RUN_DECISION_PUBLIC_KEY_PEM = publicKey.export({ format: "pem", type: "spki" }).toString();
+  process.env.EIAH_RUN_DECISION_AUDIENCE = audience;
   process.env.NODE_ENV = "test";
   process.env.TENANT_BILLING_V2_GUARD_MODE = "hard";
   const { default: app } = await import("../index");
@@ -54,9 +60,22 @@ before(async () => {
       displayName: "Runs IMOB Action Tester",
     },
   });
+  await prismaGlobal.tenantActionPolicy.createMany({ data: ["runs.execute","runs.approve"].map(actionName => ({
+    tenantId, workspaceId, actionName, allowed: true, maxVersion: 1,
+  })) });
+  const customRoleId = "test-role-" + suffix;
+  await prismaGlobal.tenantCustomRole.create({ data: {
+    id: customRoleId, tenantId, name: customRoleId, updatedAt: new Date(),
+    permissions: { create: { id: "permission-" + suffix, permission: "runs.approve" } },
+  } });
+  await prismaGlobal.tenantMembership.create({ data: {
+    id: "membership-" + suffix, userId, tenantId, customRoleId, updatedAt: new Date(),
+  } });
+  const { ensureWorkspaceMembershipForUser } = await import("../services/workspaceResponsibility");
+  await ensureWorkspaceMembershipForUser({ prisma: prismaGlobal, tenantId, workspaceId, userId });
   await prismaGlobal.apiToken.create({
     data: {
-      token: apiToken,
+      id: tokenId, token: apiToken,
       tenantId,
       workspaceId,
       userId,
@@ -67,32 +86,8 @@ before(async () => {
 });
 
 after(async () => {
-  await prismaGlobal.guardrailAuditLedger.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.runEvent.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.run.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.workspaceAgentAssignment.deleteMany({ where: { tenantId } });
-  await prismaGlobal.workspaceQuotaUsage.deleteMany({ where: { tenantId } });
-  await prismaGlobal.tenantQuotaUsage.deleteMany({ where: { tenantId } });
-  await prismaGlobal.workspaceQuotaGrant.deleteMany({ where: { tenantId } });
-  await prismaGlobal.tenantQuotaPolicy.deleteMany({ where: { tenantId } });
-  await prismaGlobal.apiToken.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.user.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.workspace.deleteMany({
-    where: { tenantId },
-  });
-  await prismaGlobal.tenant.deleteMany({
-    where: { id: tenantId },
-  });
+  // The isolated CI database owns this unique fixture and append-only RBAC evidence.
+  await prismaGlobal.apiToken.updateMany({ where: { tenantId }, data: { revoked: true } });
   await closeRunEventStream();
   await closeRunEventsTransport();
   await closeRunQueueConnections();
@@ -220,8 +215,16 @@ test("POST /api/runs/:id/replay rejects historical operational IMOB without acti
   });
   const eventsBefore = await prismaGlobal.runEvent.count({ where: { runId: historicRun.id } });
 
-  const response = await request
-    .post(`/api/runs/${historicRun.id}/replay`)
+  const path = `/api/runs/${historicRun.id}/replay`;
+  const denied = await request.post(path).set("Authorization", `Bearer ${apiToken}`).send({});
+  assert.equal(denied.status, 403);
+  const issued = Date.now(), expires = issued + 60000, nonce = randomBytes(16).toString("hex");
+  const material = JSON.stringify(["EIAH/run-human-decision/v1", audience, tenantId, workspaceId,
+    userId, tokenId, "runs.approve", "replay", historicRun.id, historicRun.updatedAt.toISOString(),
+    createHash("sha256").update("{}").digest("hex"), nonce, issued, expires]);
+  const signature = sign(null, Buffer.from(material), privateKey).toString("base64url");
+  const response = await request.post(path)
+    .set("X-EIAH-Run-Decision", `v1.${nonce}.${issued}.${expires}.${signature}`)
     .set("Authorization", `Bearer ${apiToken}`)
     .send({});
 

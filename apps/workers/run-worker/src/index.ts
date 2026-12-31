@@ -1,12 +1,13 @@
+import { assertRunIdentity, resolveOwnedRunQueue } from "@eiah/core/queue/runQueue";
 import {
   consume as consumeLegacyRunQueue,
   type RunQueuePayload
 } from "@eiah/core/queue/runQueue";
-import { requireRedisUrl } from "@eiah/core/config/redis";
+import { requireRedisUrl } from "@eiah/core";
 import { resolveWorkerTopology } from "@eiah/core/queue/workerTopology";
 import { acquireWorkerOwnershipLease } from "@eiah/core/queue/workerOwnershipLease";
 import { randomUUID } from "crypto";
-import { Prisma, RunStatus, PrismaClient, getPrismaForTenant } from "@repo/db";
+import { Prisma, RunStatus, getPrismaForTenant } from "@repo/db";
 import type {
   OrchestratorRunEvent,
   RunEventStore
@@ -65,7 +66,7 @@ class RedisRunEventStore implements RunEventStore {
 }
 
 class PrismaRunEventStore implements RunEventStore {
-  constructor(private readonly db: PrismaClient) { }
+  constructor(private readonly db: ReturnType<typeof getPrismaForTenant>) { }
 
   async record(event: OrchestratorRunEvent): Promise<void> {
     try {
@@ -93,7 +94,7 @@ class PrismaRunEventStore implements RunEventStore {
 }
 
 async function updateRunStatus(
-  db: PrismaClient,
+  db: ReturnType<typeof getPrismaForTenant>,
   runId: string,
   status: RunStatus
 ) {
@@ -231,7 +232,21 @@ async function bootstrap() {
   }
 
   // Acquire ownership lease before starting the queue consumer
-  const leaseOwnerId = `run-worker-${process.pid}-${Date.now()}`;
+  // Validate the distribution before claiming Redis ownership. No legacy fallback.
+  const endpoint = requireRedisUrl(process.env.REDIS_URL, "run-worker");
+  resolveOwnedRunQueue(endpoint);
+  const artifact = new URL("../../../api/dist/runProcessor.js", import.meta.url);
+  const canonical = await import(artifact.href) as {
+    runProcessorContract?: string; deliveryContract?: string;
+    dispatchGovernedRun?: (data: RunQueuePayload, delivery: import("@eiah/core/queue/runQueue").RunDelivery, owns: () => boolean) => Promise<void>;
+  };
+  const dispatch = canonical.dispatchGovernedRun;
+  if (canonical.runProcessorContract !== "eiah.runs.v1" || typeof dispatch !== "function" || canonical.deliveryContract !== "eiah.delivery.v1") {
+    throw new Error("RUN_PROCESSOR_CONTRACT_REQUIRED");
+  }
+  let stopping = false;
+  let ownershipLost = false;
+  const leaseOwnerId = "run-worker-" + randomUUID();
   const leaseRedis = new Redis(requireRedisUrl(process.env.REDIS_URL, "run-worker:ownershipLease"));
   let workerInstance: Awaited<ReturnType<typeof consumeLegacyRunQueue>> | null = null;
 
@@ -241,11 +256,9 @@ async function bootstrap() {
     ownerId: leaseOwnerId,
     redis: leaseRedis,
     onLeaseLost: () => {
-      logger.error({ ownerId: leaseOwnerId }, "run-worker.ownership_lease_lost — closing worker fail-closed");
-      void workerInstance
-        ?.close()
-        .catch(() => undefined)
-        .finally(() => void leaseRedis.quit().catch(() => undefined));
+      ownershipLost = true;
+      stopping = true;
+      void stopConsumer().catch(() => { process.exitCode = 1; });
     },
   });
 
@@ -258,41 +271,53 @@ async function bootstrap() {
     return;
   }
 
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal as NodeJS.Signals, () => {
-      logger.info({ signal }, "run-worker.shutdown — releasing ownership lease");
-      void lease
-        .release()
-        .finally(() => void leaseRedis.quit().catch(() => undefined))
-        .finally(() => void workerInstance?.close().catch(() => undefined))
-        .finally(() => process.exit(0));
+  let opening: ReturnType<typeof consumeLegacyRunQueue> | undefined;
+  let closing: Promise<void> | undefined;
+  const stopConsumer = () => {
+    stopping = true;
+    return closing ??= (async () => {
+      try {
+        const active = workerInstance ?? (await opening?.catch(() => undefined));
+        await active?.close();
+        if (!ownershipLost) await lease.release();
+      } finally {
+        lease.stop();
+        await leaseRedis.quit().catch(() => undefined);
+      }
+    })();
+  };
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      void stopConsumer().then(() => process.exit(0), () => process.exit(1));
     });
   }
-
-  workerInstance = await consumeLegacyRunQueue(async (job: RunQueuePayload) => {
-    logger.info({ job }, "run-worker.consumeLegacyQueue");
-
-    const objective = job.prompt ?? "Execução sem prompt";
-    const runId = job.runId ?? randomUUID();
-    const tenantId = job.tenantId ?? "default-tenant";
-    const workspaceId = job.workspaceId ?? "default-workspace";
-
-    const lookupDb = getPrismaForTenant(tenantId, workspaceId);
-    try {
-      const run = await lookupDb.run.findUnique({ where: { id: runId } });
-      assertTenantAccess(run?.tenantId ?? tenantId, job.tenantId ?? tenantId);
-    } finally {
-      await lookupDb.$disconnect().catch(() => undefined);
-    }
-
-    await executeRun({
-      objective,
-      runId,
-      tenantId,
-      workspaceId,
-      metadata: job.metadata
-    });
+  try {
+    opening = consumeLegacyRunQueue(async (job: RunQueuePayload, delivery) => {
+      if (stopping || ownershipLost) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+      assertRunIdentity(job);
+      const input = { ...job, objective: job.prompt };
+      await rateLimit({
+    limiter: runRateLimiter,
+    keyResolver: (context) =>
+      tenantRateLimitKey(context.tenantId, context.workspaceId, context.action)
+  }).before({
+    action: "run.execute",
+    tenantId: input.tenantId,
+    workspaceId: input.workspaceId,
+    runId: input.runId,
+    logger: (event, payload) =>
+      logger.info({ event, payload }, "run-worker.rateLimit")
   });
+      if (stopping || ownershipLost) throw new Error("RUN_WORKER_OWNERSHIP_LOST");
+      if (!delivery) throw new Error("RUN_DELIVERY_CONTEXT_REQUIRED");
+      await dispatch(job, delivery, () => !stopping && !ownershipLost);
+    });
+    workerInstance = await opening;
+    if (stopping || ownershipLost) { await stopConsumer(); return; }
+  } catch (error) {
+    await stopConsumer();
+    throw error;
+  }
 
   createRunWorkerHealth("run-queue");
   logger.info({ ownerId: leaseOwnerId }, "run-worker online: Consumindo somente runQueue com ownership lease");
