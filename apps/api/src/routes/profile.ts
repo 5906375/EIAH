@@ -12,6 +12,7 @@ import { readTenantOperationalInsight } from "../services/tenantOperationalInsig
 import {
   createWorkspaceInvitation,
   readWorkspaceManagementSummary,
+  readActiveWorkspaceMembership,
   reissueWorkspaceInvitation,
   upsertWorkspaceRoleConfig,
 } from "../services/workspaceResponsibility";
@@ -152,6 +153,27 @@ async function readProfileSummary(req: TenantAwareRequest) {
     workspaceId: authContext.workspaceId,
     userId: authContext.userId,
   });
+  // Information only. Role editing must never grant tenant authority.
+  let runDecisionAccess: "granted" | "missing" | "unavailable" = "unavailable";
+  if (req.prisma && !req.delegationPolicy) {
+    const { tenantId, workspaceId } = authContext;
+    const userId = authContext.userId;
+    try {
+      const member = await readActiveWorkspaceMembership({ prisma: req.prisma, tenantId, workspaceId, userId });
+      if (member) {
+        const grant = await req.prisma.tenantMembership.findFirst({
+          where: { tenantId, userId, customRole: { is: {
+            tenantId, permissions: { some: { permission: "runs.approve" } },
+          } } },
+          select: { id: true },
+        });
+        runDecisionAccess = grant ? "granted" : "missing";
+      }
+    } catch {
+      // Keep unrelated profile features available when RBAC cannot be read.
+      runDecisionAccess = "unavailable";
+    }
+  }
   const diagnosticsWindow = resolveProfileDiagnosticsWindow(req);
   const diagnosticsWindowStart = new Date(
     Date.now() - (diagnosticsWindow === "7d" ? 7 : 30) * 24 * 60 * 60 * 1000
@@ -384,6 +406,7 @@ async function readProfileSummary(req: TenantAwareRequest) {
       responsibleLabel: workspaceSummary.responsibleLabel,
       roleOptions: workspaceSummary.options,
       permissions: workspaceSummary.permissions,
+      runDecisionAccess,
       canManageMembers: workspaceSummary.canManageMembers,
       members: workspaceSummary.members,
       invitations: workspaceSummary.invitations,

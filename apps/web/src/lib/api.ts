@@ -550,6 +550,7 @@ export type ProfileResponse = {
         defaultPermissions: string[];
       }>;
       permissions: string[];
+      runDecisionAccess?: "granted" | "missing" | "unavailable";
       canManageMembers: boolean;
       members: Array<{
         userId: string;

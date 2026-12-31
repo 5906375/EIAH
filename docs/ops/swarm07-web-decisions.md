@@ -19,6 +19,18 @@ Usar postMessage com origem explícita nos dois sentidos. O emissor deve validar
 4. Devolver `{type:"eiah.decision.proof.v1",id,proof}` com `v1.nonce.issued.expires.signatureBase64url`, ou `{type:"eiah.decision.cancel.v1",id}`. A janela principal encerra a interação. Não registrar ou persistir a prova.
 5. A API continua soberana sobre a autorização, assinatura, escopo, revisão e consumo único. Em falha de resposta, consultar o histórico antes de repetir.
 
+## Emissor próprio opcional
+
+O Perfil em Membros informa o vínculo ativo e a permissão individual runs.approve da função da organização. A lista de funções do workspace não pode conceder essa permissão. A API mantém a política HTTP, a verificação do solicitante ou gestor conforme a Run e a recusa de delegação.
+
+O processo apps/api/decision-issuer/server.mjs fica separado dos processos Web e API. Não há inicialização automática. A origem dedicada precisa de TLS com host preservado, limitação de requisições, sem registro de corpos e sem conteúdo adicional. O processo escuta somente em 127.0.0.1:8791. Usar uma instância por fluxo, pois cada desafio vive em memória por até 90 segundos. A prova de decisão vale 30 segundos. Perda do processo ou falha de leitura exige nova confirmação.
+
+- DECISION_WEB_ORIGIN e DECISION_ORIGIN são origens HTTPS distintas sem barra final. VITE_RUN_DECISION_AUTHORIZER_URL aponta para a raiz da segunda.
+- DECISION_PRIVATE_KEY_FILE é um arquivo protegido Ed25519 exclusivo do emissor. A chave pública correspondente e a audiência devem coincidir com as da API.
+- DECISION_READONLY_URL requer papel dedicado de leitura restrito às colunas consultadas em server.mjs. Nunca conceder acesso ao valor do token, escrita ou propriedade das tabelas.
+- DECISION_CREDENTIALS_FILE contém um array JSON com tenantId, workspaceId, userId, id (credential ID base64url), handle (user handle base64url) e publicKey (PEM SPKI P-256). Provisionamento individual prévio verificado por administrador no RP exato da origem dedicada. Uma credencial por vínculo, sem compartilhamento. Proteger a integridade do arquivo. Para revogar, retirar o grant, remover a entrada e reiniciar o emissor. Nenhuma chave é cadastrada pela janela de decisão.
+- A janela exibe o conteúdo e exige clique e WebAuthn com verificação pessoal. Suporte restrito a ES256 sem extensões e desafio único. Não há monitoramento persistente do contador do autenticador. O servidor reconfere sessão, vínculo, grant e revisão na emissão. A API valida novamente a prova ao consumir.
+
 ## Limite de aceite
 
-Os testes usam chaves efêmeras e dublês. A homologação requer emissor independente configurado, prova das quatro operações com usuário autorizado e negativas por revogação, sessão trocada, expiração e reutilização. Este código não instala o emissor, não concede permissões e não ativa o piloto.
+Os testes usam credenciais efêmeras e simulação do navegador e dos leitores. A homologação ainda requer provisionamento confiável, revisão de segurança, verificação de permissões no PostgreSQL e ensaio HTTPS em navegador com chave real nas quatro operações. Sem concessão automática, deploy ou ativação.
