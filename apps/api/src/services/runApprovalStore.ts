@@ -5,7 +5,7 @@ import { evaluateIntent } from "./intentValidator";
 import { runDeliveryBinding, evaluateRunApproval, readExecutionAuthority } from "./runExecutionAuthority";
 import { readActiveWorkspaceMembershipPermissions } from "./workspaceResponsibility";
 import { notifyPersistedRunEvent, recordRunEvent } from "./runEvents";
-import { updateShadowExecutionApprovalByRunId } from "./shadowExecutionStore";
+import { acknowledgeShadowPromotion, updateShadowExecutionApprovalByRunId } from "./shadowExecutionStore";
 
 export class RunApprovalRefusal extends Error {
   constructor(readonly status: 403 | 409, readonly code: string, readonly committed: boolean) {
@@ -26,6 +26,7 @@ export function createRunApprovalStore(db: PrismaClient, input: {
   const scope = { tenantId, workspaceId };
   const where = { ...scope, id: runId };
   let revision = input.revision;
+  let stagedShadow: string | undefined;
   let approvalEventId: string | undefined;
   let committedEvent: Awaited<ReturnType<typeof recordRunEvent>> | undefined;
   const marker = (eventId: string) => "runs-approval-" + eventId;
@@ -139,7 +140,9 @@ export function createRunApprovalStore(db: PrismaClient, input: {
       }
     },
     async syncShadowApproval(entry) {
-      await updateShadowExecutionApprovalByRunId({ ...entry, productionRunId: runId });
+      const snapshot = await updateShadowExecutionApprovalByRunId({ ...entry, productionRunId: runId });
+      if (snapshot?.evidenceRefs.some(ref => ref.source === "run" && ref.refId === runId && ref.label === "promotion_requested"))
+        stagedShadow = snapshot.shadowExecutionId;
     },
     async publishRun({ jobId, userId: requester, ...payload }) {
       if (!approvalEventId || !payload.prompt.trim()) throw new Error("RUN_DISPATCH_INCOMPLETE");
@@ -163,6 +166,7 @@ export function createRunApprovalStore(db: PrismaClient, input: {
       await publishRun({
         ...payload, ...runDeliveryBinding(current), metadata: { ...metadata, intentSignature: intent.signature }, userId: requester ?? undefined,
       }, { jobId });
+      if (stagedShadow) await acknowledgeShadowPromotion({ ...scope, runId, shadowExecutionId: stagedShadow, userId: current.approvedBy ?? userId });
       // A queue acknowledgement and this receipt are separate operations.
       await db.guardrailAuditLedger.create({
         data: {

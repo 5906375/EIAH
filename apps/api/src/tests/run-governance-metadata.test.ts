@@ -1028,3 +1028,37 @@ test("historic Guardian and Recipe projections are conservative and marked as le
   assert.equal(projected.response.recipeOrchestration.governance.entitlementEvaluated, false);
   assert.equal(LEGACY_GOVERNANCE_UNVERIFIED_BANNER, "LEGADO — ESTADO DE GOVERNANÇA NÃO VERIFICADO");
 });
+
+test("IMOB producer binds the persisted assignment and preserves legacy delivery", async () => {
+  const { runDeliveryBinding, assertRunAssignmentBinding } = await import("../services/runExecutionAuthority");
+  const row = { agent: "IMOB", assignmentId: "a1", agentVersion: "v1" };
+  const job = { agent: row.agent, ...runDeliveryBinding(row) };
+  assertRunAssignmentBinding(row, job, false);
+  assert.throws(() => runDeliveryBinding({ ...row, assignmentId: null }), /ASSIGNMENT_BINDING/);
+  assert.throws(() => assertRunAssignmentBinding({ ...row, agentVersion: "v2" }, job, false), /ASSIGNMENT_BINDING/);
+  assert.deepEqual(runDeliveryBinding({ agent: "EIAH" }), {});
+});
+
+test("ingress uses registered criticality and fails closed on missing or ambiguous actions", async () => {
+  const { ingressApproval } = await import("../services/runExecutionAuthority");
+  const metadata = { action: "transfer", requiresConfirmation: false, criticality: "low" };
+  const catalog = { transfer: { criticality: "high" } };
+  assert.equal(ingressApproval(metadata, catalog)?.level, "privileged");
+  assert.equal(ingressApproval(metadata, {}), null);
+  assert.equal(ingressApproval(metadata, { ...catalog, TRANSFER: catalog.transfer }), null);
+  assert.equal(ingressApproval({}, catalog)?.required, false);
+});
+
+test("replay cannot publish when the persisted revision was lost", async () => {
+  const { executePersistedRunReplay } = await import("../routes/runs");
+  const calls: string[] = [];
+  await assert.rejects(executePersistedRunReplay({
+    run: { id: "legacy", request: { prompt: "read", metadata: { domain: "core" } } },
+    requestedAt: new Date(),
+    emitRequested: async () => calls.push("requested"),
+    markPending: async () => { throw new Error("RUN_REPLAY_STALE"); },
+    publish: async () => calls.push("published"),
+    emitEnqueued: async () => calls.push("enqueued"),
+  }), /RUN_REPLAY_STALE/);
+  assert.deepEqual(calls, ["requested"]);
+});
