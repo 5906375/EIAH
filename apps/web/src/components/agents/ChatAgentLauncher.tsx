@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { selfServiceConfigs } from "@/pages/self-service/config";
 import {
   apiApproveRun,
+  runDecisionMessage,
   apiAdoptRecommendation,
   apiCancelRun,
   apiCreateSession,
@@ -1717,12 +1718,12 @@ export default function ChatAgentLauncher({
       pushMessage({
         id: `system-approve-${runId}`,
         role: "system",
-        content: "✅ Ação aprovada. O sistema está finalizando a execução e registrando no Ledger.",
+        content: "Aprovação registrada. A execução foi encaminhada para a fila.",
         status: "done",
       });
       setEvidenceEvent(response.event ?? null);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Falha ao registrar aprovacao.";
+      const message = runDecisionMessage(error);
       pushMessage({ id: `system-approve-error-${Date.now()}`, role: "system", content: message, status: "done" });
     }
   };
@@ -1739,8 +1740,8 @@ export default function ChatAgentLauncher({
         adopted: true,
       }));
       setCopyToast("Recomendacao marcada como adotada.");
-    } catch {
-      setCopyToast("Falha ao marcar recomendacao.");
+    } catch (error) {
+      setCopyToast(runDecisionMessage(error));
     }
   };
 

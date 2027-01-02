@@ -1,3 +1,4 @@
+import { PasskeyPanel } from "@/features/profile/PasskeyPanel";
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -273,6 +274,7 @@ export default function ProfilePage() {
   const [workspaceRoleKey, setWorkspaceRoleKey] = React.useState("");
   const [workspaceRoleOptions, setWorkspaceRoleOptions] = React.useState<WorkspaceRoleOption[]>([]);
   const [workspacePermissions, setWorkspacePermissions] = React.useState<string[]>([]);
+  const [runDecisionAccess, setRunDecisionAccess] = React.useState<"granted" | "missing" | "unavailable">("unavailable");
   const workspaceCanManageRoles = workspacePermissions.includes("workspace.manage_roles");
   const [workspaceCanManageMembers, setWorkspaceCanManageMembers] = React.useState(false);
   const [workspaceMembers, setWorkspaceMembers] = React.useState<WorkspaceMember[]>([]);
@@ -382,6 +384,7 @@ export default function ProfilePage() {
     setWorkspaceRoleKey(data.workspace.roleKey);
     setWorkspaceRoleOptions(data.workspace.roleOptions);
     setWorkspacePermissions(data.workspace.permissions);
+    setRunDecisionAccess(data.workspace.runDecisionAccess ?? "unavailable");
     setWorkspaceCanManageMembers(data.workspace.canManageMembers);
     setWorkspaceMembers(data.workspace.members);
     setWorkspaceInvitations(data.workspace.invitations);
@@ -1313,6 +1316,12 @@ export default function ProfilePage() {
             </CollapsiblePanel>
           </div>
 
+          <div id="profile-security" className="scroll-mt-24">
+            <CollapsiblePanel title="Segurança" description="Confirmação individual de decisões sobre Runs">
+              <PasskeyPanel key={JSON.stringify([session.tenantId,session.workspaceId,session.userId])} />
+            </CollapsiblePanel>
+          </div>
+
           <div id="profile-workspace-admin" className="scroll-mt-24">
             <CollapsiblePanel
               title="Workspace"
@@ -1444,6 +1453,16 @@ export default function ProfilePage() {
                 <p className="text-[11px] uppercase tracking-[0.25em] text-muted-foreground">Sua membership atual</p>
                 <p className="mt-2 text-sm text-foreground">{selectedWorkspaceRoleLabel || "Sem função atribuída"}</p>
                 <p className="mt-1 text-xs text-foreground/90">Responsável exibido no IMOB: {workspaceResponsiblePreview}</p>
+                <div className="mt-3 border-t border-white/10 pt-3 text-xs">
+                  <p className="font-semibold text-foreground">Decisões individuais sobre Runs</p>
+                  <p className="mt-1">Permissão da organização (runs.approve) — {runDecisionAccess === "granted"
+                    ? "atribuída" : runDecisionAccess === "missing" ? "ausente" : "não verificada"}</p>
+                  <p className="mt-1">Aprovar, adotar, rejeitar ou reexecutar exige confirmação individual.
+                    A API verifica a sessão e as regras da Run a cada decisão.</p>
+                  {!workspacePermissions.includes("workspace.manage_members") && (
+                    <p className="mt-1">Aprovações privilegiadas exigem também gestão de membros.</p>
+                  )}
+                </div>
                 {workspacePermissions.length > 0 ? (
                   <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-foreground/80">
                     {workspacePermissions.map((permission) => (

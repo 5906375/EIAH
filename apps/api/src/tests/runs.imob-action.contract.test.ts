@@ -215,6 +215,14 @@ test("POST /api/runs/:id/replay rejects historical operational IMOB without acti
   });
   const eventsBefore = await prismaGlobal.runEvent.count({ where: { runId: historicRun.id } });
 
+  const contextPath = `/api/runs/${historicRun.id}/decision-context`;
+  const anonymous = await request.get(contextPath);
+  assert.ok([401, 403].includes(anonymous.status));
+  const context = await request.get(contextPath).set("Authorization", `Bearer ${apiToken}`);
+  assert.equal(context.status, 200);
+  assert.equal(context.headers["cache-control"], "no-store");
+  assert.deepEqual(context.body, { audience, tenantId, workspaceId, userId, tokenId,
+    scope: "runs.approve", runId: historicRun.id, revision: historicRun.updatedAt.toISOString() });
   const path = `/api/runs/${historicRun.id}/replay`;
   const denied = await request.post(path).set("Authorization", `Bearer ${apiToken}`).send({});
   assert.equal(denied.status, 403);
