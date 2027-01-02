@@ -1,3 +1,4 @@
+import { PasskeyPanel } from "@/features/profile/PasskeyPanel";
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -1312,6 +1313,12 @@ export default function ProfilePage() {
                   <span className="text-sm text-muted-foreground">Carregando perfil...</span>
                 ) : null}
               </div>
+            </CollapsiblePanel>
+          </div>
+
+          <div id="profile-security" className="scroll-mt-24">
+            <CollapsiblePanel title="Segurança" description="Confirmação individual de decisões sobre Runs">
+              <PasskeyPanel key={JSON.stringify([session.tenantId,session.workspaceId,session.userId])} />
             </CollapsiblePanel>
           </div>
 

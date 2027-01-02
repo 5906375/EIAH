@@ -6204,3 +6204,61 @@ export async function apiRecordOraculoDecision(caseId: string, input: import("@e
 export async function apiReviewOraculoDocument(caseId: string, input: import("@eiah/contracts").OraculoDocumentReviewRequestV1) {
   return http<{ ok: true; data: import("@eiah/contracts").OraculoPreparationRecordV1 }>(`/logistica/oraculo/preparations/${encodeURIComponent(caseId)}/document-reviews`, { method: "POST", body: JSON.stringify(input) });
 }
+
+type KeyStatus = { origin:string; canRegister:boolean; active:{ref:string; createdAt:string} | null };
+const keyEndpoint = "/profile/me/passkeys/";
+export const profileKeys = () => http<KeyStatus>(keyEndpoint + "status",
+  { method:"POST", body:"{}", cache:"no-store", redirect:"error" });
+
+export async function changeProfileKey(state: KeyStatus, code: string) {
+  const target = new URL(VITE_ENV.VITE_RUN_DECISION_AUTHORIZER_URL || "");
+  if (!window.isSecureContext || target.protocol !== "https:" || target.origin === location.origin ||
+      target.origin !== state.origin || target.username || target.password || target.pathname !== "/" ||
+      target.search || target.hash) throw Error("PASSKEY_ORIGIN");
+  const epoch = decisionEpoch;
+  const current = () => epoch === decisionEpoch;
+  const action = state.active ? "revoke" : "register";
+  const popup = window.open(target.origin + "/manage", "_blank", "popup,width=540,height=720");
+  if (!popup) throw Error("PASSKEY_POPUP");
+  const payload = await new Promise<object>((resolve, reject) => {
+    let started = false, stopped = false, id = "";
+    const finish = (data?: object) => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      window.removeEventListener("message", receive);
+      window.removeEventListener("pagehide", cancel);
+      try { popup.close(); } catch { /* detached */ }
+      if (data) resolve(data);
+      else reject(Error("PASSKEY_CANCELLED"));
+    };
+    const cancel = () => finish();
+    const deadline = Date.now() + 120000;
+    const timer = window.setInterval(() => {
+      if (!current() || popup.closed || Date.now() >= deadline) cancel();
+    }, 250);
+    async function receive(event: MessageEvent) {
+      if (event.source !== popup || event.origin !== target.origin || stopped) return;
+      if (!current() || event.data?.type === "passkey.cancel") return cancel();
+      if (!started && event.data?.type === "passkey.ready") {
+        started = true;
+        try {
+          const request = await http<{id:string;origin:string;action:string}>(keyEndpoint + action,
+            {method:"POST",body:JSON.stringify(state.active ? {ref:state.active.ref} : {code}),redirect:"error",cache:"no-store"});
+          if (!current() || stopped || request.origin !== target.origin || request.action !== action || !request.id)
+            return cancel();
+          id = request.id;
+          popup.postMessage({type:"passkey.request",request},target.origin);
+        } catch { cancel(); }
+      } else if (id && event.data?.type === "passkey.result" && event.data.id === id) {
+        finish({id, assertion:event.data.assertion, registration:event.data.registration});
+      }
+    }
+    window.addEventListener("message", receive);
+    window.addEventListener("pagehide", cancel);
+  });
+  if (!current()) throw Error("PASSKEY_CANCELLED");
+  const result = await http<{ok:boolean}>(keyEndpoint + "finish", {method:"POST",
+    body:JSON.stringify({...payload, ...(action === "register" ? {code} : {})}), redirect:"error", cache:"no-store"});
+  if (!current() || result.ok !== true) throw Error("PASSKEY_REFUSED");
+}

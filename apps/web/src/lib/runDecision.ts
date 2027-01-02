@@ -28,7 +28,7 @@ export function runDecisionMessage(error: unknown) {
 }
 
 export function validateProof(value: unknown, now = Date.now()): string {
-  const fields = typeof value === "string" && /^v1\.[a-f0-9]{32}\.(\d{13})\.(\d{13})\.[A-Za-z0-9_-]{86}$/.exec(value);
+  const fields = typeof value === "string" && /^(?:v1|v2\.[a-f0-9]{32})\.[a-f0-9]{32}\.(\d{13})\.(\d{13})\.[A-Za-z0-9_-]{86}$/.exec(value);
   if (!fields || Number(fields[1]) > now || Number(fields[2]) <= now ||
       Number(fields[2]) - Number(fields[1]) > 120000) throw new Error("RUN_DECISION_PROOF_INVALID");
   return value as string;

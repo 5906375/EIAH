@@ -28,8 +28,26 @@ O processo apps/api/decision-issuer/server.mjs fica separado dos processos Web e
 - DECISION_WEB_ORIGIN e DECISION_ORIGIN são origens HTTPS distintas sem barra final. VITE_RUN_DECISION_AUTHORIZER_URL aponta para a raiz da segunda.
 - DECISION_PRIVATE_KEY_FILE é um arquivo protegido Ed25519 exclusivo do emissor. A chave pública correspondente e a audiência devem coincidir com as da API.
 - DECISION_READONLY_URL requer papel dedicado de leitura restrito às colunas consultadas em server.mjs. Nunca conceder acesso ao valor do token, escrita ou propriedade das tabelas.
-- DECISION_CREDENTIALS_FILE contém um array JSON com tenantId, workspaceId, userId, id (credential ID base64url), handle (user handle base64url) e publicKey (PEM SPKI P-256). Provisionamento individual prévio verificado por administrador no RP exato da origem dedicada. Uma credencial por vínculo, sem compartilhamento. Proteger a integridade do arquivo. Para revogar, retirar o grant, remover a entrada e reiniciar o emissor. Nenhuma chave é cadastrada pela janela de decisão.
+- No modo anterior, sem EIAH_PASSKEY_MODE, DECISION_CREDENTIALS_FILE contém um array JSON com tenantId, workspaceId, userId, id (credential ID base64url), handle (user handle base64url) e publicKey (PEM SPKI P-256). Provisionamento individual prévio verificado por administrador no RP exato da origem dedicada. Uma credencial por vínculo, sem compartilhamento. Proteger a integridade do arquivo. Para revogar, retirar o grant, remover a entrada e reiniciar o emissor. Nenhuma chave é cadastrada pela janela de decisão.
 - A janela exibe o conteúdo e exige clique e WebAuthn com verificação pessoal. Suporte restrito a ES256 sem extensões e desafio único. Não há monitoramento persistente do contador do autenticador. O servidor reconfere sessão, vínculo, grant e revisão na emissão. A API valida novamente a prova ao consumir.
+
+## Perfil → Segurança (opcional, desativado por padrão)
+
+Requer revisão e instalação separada de apps/api/decision-issuer/passkeys.sql em PostgreSQL. Sem DDL no bootstrap. Configurar EIAH_PASSKEY_MODE=profile tanto na API quanto no emissor e DECISION_ORIGIN idêntica, HTTPS e sem barra final. Remover DECISION_CREDENTIALS_FILE no emissor gerenciado. Reservar essa origem inteira ao emissor. Servir também /manage e /manage.js. O Perfil não altera grants. Rejeitar origens não confiáveis e limitar tentativas no proxy. Redigir corpos das requisições em toda a infraestrutura.
+
+Usar papéis distintos sem propriedade das tabelas, com USAGE no esquema decision_keys e somente os privilégios necessários.
+
+- Emissor somente leitura nas colunas ref, tenant_id, workspace_id, user_id, rp, credential_id, handle, public_key e revoked_at de credentials, além das leituras da sessão e autorização.
+- API com SELECT e INSERT em credentials, UPDATE apenas em revoked_at, SELECT e UPDATE(used_at) em invites e DML em requests. Nenhuma permissão para emitir convites. Restringir alterações de revogação a transições de NULL para data. Não permitir remoção de registros de credenciais.
+- Operação administrativa separada com INSERT em invites, SELECT de identificadores e estado de credentials, UPDATE(revoked_at) somente para recuperação. Auditar acesso. Remover desafios expirados e convites vencidos conforme retenção administrativa.
+
+Após confirmar a identidade por canal independente, o operador usa um terminal privado sem gravação com DECISION_OPERATOR_URL e executa `node apps/api/decision-issuer/operator.mjs invite TENANT WORKSPACE USER`. Entregar o código apenas ao titular por canal protegido. Validade de dez minutos. Somente o resumo SHA-256 fica no banco. Uma sessão da Web sozinha não pode emitir o código. Não inserir segredos em URL, logs, issues ou conversas.
+
+O titular com vínculo ativo e runs.approve usa Perfil → Segurança. A janela dedicada solicita criação e em seguida prova de posse com verificação de usuário. A API confere ambas, consome o convite e grava apenas material público em uma operação atômica. Desafios duram dois minutos e pertencem à sessão. A primeira confirmação pode deixar uma chave no dispositivo se a segunda falhar. Nesse caso consultar o vínculo antes de repetir.
+
+Há uma chave ativa por usuário, organização e workspace. Revogar exige nova confirmação com a própria chave e vínculo ativo, inclusive após perda de runs.approve. Se o dispositivo for perdido, verificar a identidade e usar `node apps/api/decision-issuer/operator.mjs lost TENANT WORKSPACE USER REF` com a referência completa consultada pelo operador. Encerrar sessões comprometidas separadamente. O recadastro exige novo convite emitido após a revogação. A revogação não apaga a chave do dispositivo.
+
+No modo gerenciado o cabeçalho é v2.ref.nonce.issued.expires.signatureBase64url. A mensagem assinada troca o primeiro campo por EIAH/run-human-decision/v2 e insere ref antes da audiência. A API recusa v1 nesse modo e bloqueia a linha ativa durante o consumo da prova. Revogar impede consumir provas ainda pendentes após a revogação. Operações já autorizadas não são desfeitas. Não reativar credenciais antigas ao trocar de modo. Suspender decisões e rotacionar o par do emissor em uma reversão.
 
 ## Limite de aceite
 

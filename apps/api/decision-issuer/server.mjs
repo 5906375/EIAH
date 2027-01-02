@@ -1,5 +1,5 @@
 // Separate process only. Never imported by the Runs API or by the Web build.
-import { createPrivateKey } from "node:crypto";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import pg from "pg";
@@ -14,10 +14,24 @@ for (const url of [origin, web]) {
 if (origin === web || !env.DECISION_READONLY_URL) throw new Error("Invalid isolation");
 const pool = new pg.Pool({ connectionString: env.DECISION_READONLY_URL,
   max: 3, connectionTimeoutMillis: 3000, statement_timeout: 3000, options: "-c default_transaction_read_only=on" });
+const managed = env.EIAH_PASSKEY_MODE === "profile";
+if ((env.EIAH_PASSKEY_MODE && !managed) || (managed && env.DECISION_CREDENTIALS_FILE))
+  throw new Error("Ambiguous credential source");
 const issuer = createIssuer({
   origin, audience: env.EIAH_RUN_DECISION_AUDIENCE?.trim(),
   key: createPrivateKey(readFileSync(env.DECISION_PRIVATE_KEY_FILE)),
-  credentials: JSON.parse(readFileSync(env.DECISION_CREDENTIALS_FILE, "utf8")),
+  credentials: managed ? [] : JSON.parse(readFileSync(env.DECISION_CREDENTIALS_FILE, "utf8")),
+  lookup: !managed ? undefined : async b => {
+    const { rows } = await pool.query(`
+      SELECT ref,credential_id,handle,public_key FROM decision_keys.credentials
+      WHERE tenant_id=$1 AND workspace_id=$2 AND user_id=$3 AND rp=$4 AND revoked_at IS NULL`,
+      [b.tenantId,b.workspaceId,b.userId,new URL(origin).hostname]);
+    if (rows.length !== 1) return null;
+    const row = rows[0];
+    const pk = createPublicKey(row.public_key);
+    if (pk.asymmetricKeyType !== "ec" || pk.export({format:"jwk"}).crv !== "P-256") return null;
+    return { id:row.credential_id, ref:row.ref, handle:row.handle, pk };
+  },
   async authorized(b) {
     const result = await pool.query(`
       SELECT 1 FROM public.api_tokens t
@@ -35,6 +49,7 @@ const issuer = createIssuer({
   },
 });
 const script = readFileSync(new URL("confirm.js", import.meta.url));
+const manage = managed && readFileSync(new URL("manage.js", import.meta.url));
 const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EIAH · Decisão individual</title>
@@ -55,6 +70,9 @@ createServer(async (req, res) => {
   }
   try {
     if (req.headers.host !== new URL(origin).host) throw Error();
+    if (req.method === "GET" && managed && req.url === "/manage")
+      return send("text/html", html.replace("/confirm.js", "/manage.js").replaceAll("Confirmar decisão", "Segurança do Perfil"));
+    if (req.method === "GET" && managed && req.url === "/manage.js") return send("text/javascript", manage);
     if (req.method === "GET" && req.url === "/") return send("text/html", html);
     if (req.method === "GET" && req.url === "/confirm.js") return send("text/javascript", script);
     if (req.method !== "POST" || !["/begin","/confirm"].includes(req.url) ||

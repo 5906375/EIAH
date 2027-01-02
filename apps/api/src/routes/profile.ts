@@ -1,3 +1,4 @@
+import { passkeys } from "./profilePasskeys";
 import { Router } from "express";
 import { z } from "zod";
 import { prismaGlobal } from "@repo/db";
@@ -25,6 +26,7 @@ import {
 
 const profileRouter = Router();
 profileRouter.use(enforceTenant);
+profileRouter.use("/profile/me/passkeys", passkeys);
 
 let profileStoreInitPromise: Promise<void> | null = null;
 

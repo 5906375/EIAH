@@ -9,12 +9,11 @@ function decode(value) {
   return bytes;
 }
 
-// Closed enrollment. Only administrator-provisioned ES256 credentials, scoped to
-// one tenant/workspace/user. No client-supplied verification keys or registration.
-export function createIssuer({ origin, audience, key, credentials, authorized, now = Date.now }) {
+// File credentials and the live profile registry are mutually exclusive.
+export function createIssuer({ origin, audience, key, credentials = [], lookup, authorized, now = Date.now }) {
   const rp = new URL(origin);
   requireValid(rp.protocol === "https:" && rp.origin === origin && audience?.trim() &&
-    key.type === "private" && key.asymmetricKeyType === "ed25519" && credentials.length > 0);
+    key.type === "private" && key.asymmetricKeyType === "ed25519" && (lookup ? credentials.length === 0 : credentials.length > 0));
   const registry = new Map(), publicKeys = new Set(), ids = new Set();
   const subject = b => JSON.stringify([b.tenantId, b.workspaceId, b.userId]);
   for (const item of credentials) {
@@ -37,7 +36,7 @@ export function createIssuer({ origin, audience, key, credentials, authorized, n
         [b.tenantId,b.workspaceId,b.userId,b.tokenId,b.runId,b.revision].every(x =>
           typeof x === "string" && x.length > 0 && x.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(x)) &&
         typeof body === "string" && body.startsWith("{") && JSON.stringify(JSON.parse(body)) === body);
-      const credential = registry.get(subject(b));
+      const credential = lookup ? await lookup(b) : registry.get(subject(b));
       requireValid(credential && await authorized(b));
       const issued = now();
       for (const [id, p] of pending) if (p.deadline <= issued) pending.delete(id);
@@ -62,12 +61,17 @@ export function createIssuer({ origin, audience, key, credentials, authorized, n
       requireValid(verify("sha256", Buffer.concat([auth, digest(raw)]), p.credential.pk, decode(signature)));
       const { b, operation, bodyHash } = p;
       requireValid(await authorized(b));
+      if (lookup) {
+        const live = await lookup(b);
+        requireValid(live && live.ref === p.credential.ref && live.id === id && /^[a-f0-9]{32}$/.test(live.ref));
+      }
       const issued = now(), expires = issued + 30000;
       requireValid(issued < p.deadline);
       const nonce = randomBytes(16).toString("hex");
-      const material = JSON.stringify(["EIAH/run-human-decision/v1", audience, b.tenantId, b.workspaceId,
+      const version = lookup ? "v2" : "v1";
+      const material = JSON.stringify(["EIAH/run-human-decision/" + version, ...(lookup ? [p.credential.ref] : []), audience, b.tenantId, b.workspaceId,
         b.userId, b.tokenId, b.scope, operation, b.runId, b.revision, bodyHash, nonce, issued, expires]);
-      return { proof: ["v1", nonce, issued, expires, sign(null, Buffer.from(material), key).toString("base64url")].join(".") };
+      return { proof: [version, ...(lookup ? [p.credential.ref] : []), nonce, issued, expires, sign(null, Buffer.from(material), key).toString("base64url")].join(".") };
     },
   };
 }

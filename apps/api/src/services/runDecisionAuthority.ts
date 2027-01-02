@@ -22,12 +22,25 @@ export function configureRunDecisionAuthority(app: Application) {
   }
   if (key.asymmetricKeyType !== "ed25519") return;
   const publicKey = key;
+  const managed = process.env.EIAH_PASSKEY_MODE === "profile";
+  if (process.env.EIAH_PASSKEY_MODE && !managed) return;
+  let rp = "";
+  if (managed) {
+    try {
+      const origin = new URL(process.env.DECISION_ORIGIN ?? "");
+      if (origin.protocol !== "https:" || origin.origin !== process.env.DECISION_ORIGIN) return;
+      rp = origin.hostname;
+    } catch { return; }
+  }
 
   installRunDecisionVerifier(app, async (req, binding, membership) => {
     const db = req.prisma;
     const header = req.get("X-EIAH-Run-Decision");
-    if (!db || !header || header.length > 180) return null;
-    const fields = /^v1\.([a-f0-9]{32})\.(\d{13})\.(\d{13})\.([A-Za-z0-9_-]{86})$/.exec(header);
+    if (!db || !header || header.length > 200) return null;
+    // Profile proofs sign the credential reference. A v1 proof cannot bypass revocation.
+    const ref = /^v2\.([a-f0-9]{32})\./.exec(header)?.[1];
+    if (managed !== !!ref) return null;
+    const fields = /^v1\.([a-f0-9]{32})\.(\d{13})\.(\d{13})\.([A-Za-z0-9_-]{86})$/.exec(ref ? "v1." + header.slice(36) : header);
     if (!fields) return null;
     const nonce = fields[1]!;
     const issued = Number(fields[2]);
@@ -47,7 +60,7 @@ export function configureRunDecisionAuthority(app: Application) {
     const revision = run.updatedAt.toISOString();
     const bodyHash = hash(JSON.stringify(req.body ?? null));
     const material = JSON.stringify([
-      "EIAH/run-human-decision/v1", audience, tenantId, workspaceId, userId, tokenId,
+      ...(ref ? ["EIAH/run-human-decision/v2", ref] : ["EIAH/run-human-decision/v1"]), audience, tenantId, workspaceId, userId, tokenId,
       scope, operation, runId, revision, bodyHash, nonce, issued, expiresAtMs,
     ]);
     if (!verify(null, Buffer.from(material, "utf8"), publicKey, Buffer.from(fields[4]!, "base64url"))) return null;
@@ -79,14 +92,26 @@ export function configureRunDecisionAuthority(app: Application) {
     // Reserve exactly once across workers using the existing PK. This record means
     // proof consumed, NOT operation committed. A failed handler needs a fresh proof.
     try {
-      await db.guardrailAuditLedger.create({
-        data: {
+      const data = {
           id: "run-decision-" + hash(JSON.stringify([audience, nonce])),
           tenantId, workspaceId, runId, eventType: "runs.human_proof.consumed",
           severity: "info", message: "Single-use human authorization consumed",
-          metadata: { userId, operation, scope, revision, grantId: grant.id, proofHash: hash(material) },
-        },
-      });
+          metadata: { userId, operation, scope, revision, grantId: grant.id, proofHash: hash(material), ...(ref ? { keyRef:ref } : {}) },
+      };
+      if (ref) {
+        const consumed = await db.$transaction(async tx => {
+          const rows = await tx.$queryRaw<Array<{ ref:string }>>`
+            SELECT ref FROM decision_keys.credentials
+            WHERE ref=${ref} AND user_id=${userId} AND tenant_id=${tenantId}
+              AND workspace_id=${workspaceId} AND rp=${rp} AND revoked_at IS NULL FOR SHARE`;
+          if (rows.length !== 1 || Date.now() >= expiresAtMs) return false;
+          await tx.guardrailAuditLedger.create({ data });
+          return true;
+        });
+        if (!consumed) return null;
+      } else {
+        await db.guardrailAuditLedger.create({ data });
+      }
     } catch (error) {
       if ((error as { code?: string })?.code === "P2002") return null;
       throw error;
